@@ -268,3 +268,36 @@ Added record-only policy gate decisions for review snapshots, documented the CLI
 ### Next Steps
 
 - None - task complete
+
+
+## Session 8: Document target Harness workflow
+
+**Date**: 2026-05-07
+**Task**: Document target Harness workflow
+**Branch**: `main`
+
+### Summary
+
+Added the final target Harness runtime workflow Mermaid diagram to AGENTS.md outside the Trellis-managed block.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e581893` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

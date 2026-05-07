@@ -1,0 +1,7 @@
+{"file":"AGENTS.md","reason":"Project-level Go runtime and Chinese comment conventions; Trellis/Harness boundary rules."}
+{"file":"deep-research-report.md","reason":"Primary architecture source for validating scope and exclusions."}
+{"file":".harness/index.md","reason":"Workspace boundary and runtime ownership check."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Record contract validation for TaskSpec and AttemptRecord."}
+{"file":".harness/wiki/contracts/codeagent-wrapper-adapter.md","reason":"Ensure implementation does not prematurely call or require wrapper."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Ensure MVP scope remains local-first and does not include future phases."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"General quality expectations for runtime implementation and tests."}

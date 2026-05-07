@@ -23,32 +23,37 @@ Questions to answer:
 ## Directory Layout
 
 ```
-<!-- Replace with your actual structure -->
-src/
-├── ...
-└── ...
+cmd/
+└── harness/
+    ├── main.go
+    └── main_test.go
+internal/
+└── runtime/
+    ├── runtime.go
+    └── runtime_test.go
 ```
 
 ---
 
 ## Module Organization
 
-<!-- How should new features/modules be organized? -->
-
-(To be filled by the team)
+- `cmd/harness/` owns CLI argument parsing, command routing, stdout/stderr behavior, and process exit behavior.
+- `internal/runtime/` owns the Harness runtime model, `.harness/` file layout, JSON/JSONL persistence, validation, and tests for runtime behavior.
+- Production Harness runtime code must not import or shell out to `.trellis/scripts`; Trellis is only the development workflow.
+- Keep runtime packages standard-library-first until a dependency removes substantial complexity.
 
 ---
 
 ## Naming Conventions
 
-<!-- File and folder naming rules -->
-
-(To be filled by the team)
+- Use `cmd/<binary-name>/` for executable entrypoints.
+- Use `internal/<domain>/` for non-public runtime packages.
+- Keep persisted record type names aligned with `.harness/wiki/contracts/core-records.md`, e.g. `TaskSpec` and `AttemptRecord`.
+- Keep JSON field names snake_case to match `.harness/` contracts.
 
 ---
 
 ## Examples
 
-<!-- Link to well-organized modules as examples -->
-
-(To be filled by the team)
+- `cmd/harness/main.go` is the first CLI entrypoint.
+- `internal/runtime/runtime.go` is the first local file-based Harness runtime package.

@@ -1,0 +1,7 @@
+{"file":"AGENTS.md","reason":"Project-level Go runtime and Chinese comment conventions; Trellis/Harness boundary rules."}
+{"file":"deep-research-report.md","reason":"Primary architecture source for the Harness MVP and long-term evolution boundaries."}
+{"file":".harness/index.md","reason":"Defines .harness as the runtime workspace and separates it from Trellis."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Defines TaskSpec and AttemptRecord fields required for this implementation."}
+{"file":".harness/wiki/contracts/codeagent-wrapper-adapter.md","reason":"Clarifies wrapper is a future adapter contract and out of scope for this slice."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Constrains first slice to artifact-level MVP and excludes later-stage features."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"General quality expectations for backend/runtime implementation and checks."}

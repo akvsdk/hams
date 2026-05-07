@@ -147,3 +147,25 @@ MVP 采用双写：
 - 可读快照页写入 `.harness/archive/policies/reviews/<snapshot-id>.md`
 
 当前切片只冻结评审输入，不执行 promote/reject gate。
+
+## PolicyGateDecision
+
+策略候选 gate 决策记录。
+
+| 字段 | 含义 |
+|---|---|
+| `decision_id` | 决策记录标识。 |
+| `snapshot_id` | 被决策的 `PolicyReviewSnapshot`。 |
+| `candidate_id` | 快照对应的候选策略。 |
+| `decision` | 决策结果：`promote`、`reject`、`no_op`。 |
+| `rationale` | 决策依据。 |
+| `decider` | 决策者、角色或来源。 |
+| `decision_path` | 对应 Markdown 决策页路径。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 采用双写：
+
+- 结构化记录追加到 `.harness/state/manifests/policy_decisions.jsonl`
+- 可读决策页写入 `.harness/archive/policies/decisions/<decision-id>.md`
+
+当前切片只记录 gate 结论，不修改 candidate 状态，不执行 artifact promotion、rollback 或 stable 目录写入。

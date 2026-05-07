@@ -146,6 +146,31 @@ go run ./cmd/harness policy review \
 
 快照只表示“评审输入已冻结”，不表示 candidate 已被 promoted 或 rejected。
 
+## Append PolicyGateDecision
+
+```bash
+go run ./cmd/harness policy decide \
+  --snapshot "<snapshot-id>" \
+  --decision "no_op" \
+  --rationale "当前证据不足以自动 promotion，保持候选不变" \
+  --decider "manual-gate"
+```
+
+`--decision` 当前允许：
+
+- `promote`
+- `reject`
+- `no_op`
+
+该命令会读取已有 `PolicyReviewSnapshot`，记录针对该快照的 gate 结论，并双写两个工件：
+
+```text
+.harness/state/manifests/policy_decisions.jsonl
+.harness/archive/policies/decisions/<decision-id>.md
+```
+
+这个 slice 只记录决策，不修改 `PolicyCandidate.gate_status`，不复制 candidate 到 stable，也不执行 rollback。
+
 ## Validate
 
 ```bash
@@ -163,11 +188,12 @@ go run ./cmd/harness validate
 - `PolicyCandidate` manifest 是否完整，`gate_status` / `changed_artifact` 是否合法，且是否存在配套 Markdown detail 页。
 - `PolicyCandidate.evidence_refs` 是否存在，kind/path 是否合法，目标文件是否真实存在且落在预期区域。
 - `PolicyReviewSnapshot` manifest 是否完整，是否引用已有 candidate，快照字段是否仍匹配 candidate，且是否存在配套 Markdown snapshot 页。
+- `PolicyGateDecision` manifest 是否完整，decision 是否合法，是否引用已有 review snapshot，candidate 是否匹配 snapshot，且是否存在配套 Markdown decision 页。
 
 ## Boundary
 
 - CLI 只管理 `.harness/` runtime workspace。
 - CLI 不依赖 `.trellis/scripts`，不读写 `.trellis/tasks` 或 `.trellis/workspace`。
 - CLI 当前只负责记录 judgment/reflection 工件，不负责真正执行 judge 或 Reflexion 推理。
-- CLI 当前只负责记录 policy candidate 工件，不负责真正执行 promotion gate、rollback 或 leaderboard 计算。
+- CLI 当前只负责记录 policy candidate/review/decision 工件，不负责真正执行 promotion gate、rollback 或 leaderboard 计算。
 - `codeagent-wrapper`、自动 judge 执行、SQLite FTS/BM25 都是后续阶段，不属于第一版 CLI。

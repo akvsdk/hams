@@ -122,3 +122,28 @@ MVP 采用双写：
 - 每个 `PolicyCandidate` 至少包含一个 `evidence_ref`
 - `changed_artifact` 继续使用 `<kind>:<repo-relative-path>`
 - `evidence_refs[].path` 必须是 repo-relative 且不能逃逸出仓库根目录
+
+## PolicyReviewSnapshot
+
+策略候选评审输入快照。
+
+| 字段 | 含义 |
+|---|---|
+| `snapshot_id` | 快照标识。 |
+| `candidate_id` | 被评审的策略候选。 |
+| `changed_artifact` | 快照时复制的 candidate 变更对象。 |
+| `expected_gain` | 快照时复制的预期收益。 |
+| `sandbox_result` | 快照时复制的沙盒结果摘要。 |
+| `gate_status` | 快照时复制的候选状态。 |
+| `evidence_refs` | 快照时复制的证据引用列表。 |
+| `reviewer` | 评审者、角色或来源。 |
+| `notes` | 评审输入备注，不代表 promote/reject 决策。 |
+| `snapshot_path` | 对应 Markdown 快照页路径。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 采用双写：
+
+- 结构化记录追加到 `.harness/state/manifests/policy_reviews.jsonl`
+- 可读快照页写入 `.harness/archive/policies/reviews/<snapshot-id>.md`
+
+当前切片只冻结评审输入，不执行 promote/reject gate。

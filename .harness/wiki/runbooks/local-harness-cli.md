@@ -128,6 +128,24 @@ go run ./cmd/harness policy append \
 这个 slice 只负责记录候选策略，不负责 promotion、rollback、leaderboard 或真实 sandbox gate 自动化。
 同时要求每个 candidate 至少带一个 `--evidence-ref`，让后续 gate 能直接消费 provenance，而不是再回头补链路。
 
+## Append PolicyReviewSnapshot
+
+```bash
+go run ./cmd/harness policy review \
+  --candidate "<candidate-id>" \
+  --reviewer "manual-review" \
+  --notes "冻结 candidate 当前评审输入，后续 gate 基于该快照消费"
+```
+
+该命令会读取已有 `PolicyCandidate`，复制 candidate 的关键评审字段和 `evidence_refs`，并双写两个工件：
+
+```text
+.harness/state/manifests/policy_reviews.jsonl
+.harness/archive/policies/reviews/<snapshot-id>.md
+```
+
+快照只表示“评审输入已冻结”，不表示 candidate 已被 promoted 或 rejected。
+
 ## Validate
 
 ```bash
@@ -144,6 +162,7 @@ go run ./cmd/harness validate
 - `ReflectionNote` manifest 是否完整，且是否存在配套 Markdown lesson 页。
 - `PolicyCandidate` manifest 是否完整，`gate_status` / `changed_artifact` 是否合法，且是否存在配套 Markdown detail 页。
 - `PolicyCandidate.evidence_refs` 是否存在，kind/path 是否合法，目标文件是否真实存在且落在预期区域。
+- `PolicyReviewSnapshot` manifest 是否完整，是否引用已有 candidate，快照字段是否仍匹配 candidate，且是否存在配套 Markdown snapshot 页。
 
 ## Boundary
 

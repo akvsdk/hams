@@ -50,6 +50,7 @@ harness attempt append --task <task-id> --summary <summary> --status <succeeded|
 harness judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>
 harness reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>
 harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]
+harness policy review --candidate <candidate-id> [--reviewer <role-or-name>] [--notes <text>]
 harness validate
 ```
 
@@ -63,6 +64,7 @@ runtime.New(root string) *runtime.Runtime
 (*runtime.Runtime).AppendJudgment(runtime.AppendJudgmentOptions) (runtime.JudgmentRecord, error)
 (*runtime.Runtime).AppendReflection(runtime.AppendReflectionOptions) (runtime.ReflectionNote, error)
 (*runtime.Runtime).AppendPolicyCandidate(runtime.AppendPolicyCandidateOptions) (runtime.PolicyCandidate, error)
+(*runtime.Runtime).AppendPolicyReviewSnapshot(runtime.AppendPolicyReviewSnapshotOptions) (runtime.PolicyReviewSnapshot, error)
 (*runtime.Runtime).Validate() runtime.ValidationReport
 ```
 
@@ -76,12 +78,15 @@ runtime.New(root string) *runtime.Runtime
 - Reflection lesson page: `.harness/wiki/lessons/<reflection-id>.md`.
 - Policy manifest: `.harness/state/manifests/policies.jsonl`, append-only, one `PolicyCandidate` JSON object per line.
 - Policy detail page: `.harness/archive/policies/<candidate-id>.md`.
+- Policy review manifest: `.harness/state/manifests/policy_reviews.jsonl`, append-only, one `PolicyReviewSnapshot` JSON object per line.
+- Policy review page: `.harness/archive/policies/reviews/<snapshot-id>.md`.
 - `TaskSpec` required fields: `task_id`, `goal`, `constraints`, `workdir`, `backend_role`, `created_at`.
 - `AttemptRecord` required fields: `attempt_id`, `task_id`, `status`, `inputs`, `outputs`, `files_changed`, `tests`, `cost`, `latency`, `created_at`.
 - `JudgmentRecord` required fields: `judgment_id`, `task_id`, `attempt_id`, `object_id`, `rubric_id`, `score`, `rationale`, `confidence`, `judge_role`, `created_at`.
 - `ReflectionNote` required fields: `reflection_id`, `task_id`, `failure_mode`, `evidence`, `lesson`, `recommended_fix`, `scope`, `lesson_path`, `created_at`.
 - `EvidenceRef` required fields: `kind`, `path`.
 - `PolicyCandidate` required fields: `candidate_id`, `changed_artifact`, `expected_gain`, `sandbox_result`, `gate_status`, `evidence_refs`, `detail_path`, `created_at`.
+- `PolicyReviewSnapshot` required fields: `snapshot_id`, `candidate_id`, `changed_artifact`, `expected_gain`, `sandbox_result`, `gate_status`, `evidence_refs`, `reviewer`, `notes`, `snapshot_path`, `created_at`.
 - Valid attempt statuses: `succeeded`, `failed`, `blocked`, `running`.
 - In the current MVP slice, `JudgmentRecord.object_id` must match `attempt_id`.
 - In the current MVP slice, `PolicyCandidate.changed_artifact` must use `<kind>:<repo-relative-path>` and `kind` must be one of `prompt`, `skill`, `workflow`, `routing`, `schema`.
@@ -106,12 +111,15 @@ runtime.New(root string) *runtime.Runtime
 | Policy candidate uses invalid `gate_status` or illegal artifact path | `validate` reports the exact field rule violation. |
 | Policy candidate evidence ref has invalid kind/path or missing target | `validate` reports the exact evidence ref violation. |
 | Policy detail page is missing | `validate` reports the expected `detail_path`. |
+| Policy review snapshot references missing candidate or has drifted fields | `validate` reports the candidate reference or exact drift category. |
+| Policy review snapshot page is missing | `validate` reports the expected `snapshot_path`. |
 | Runtime code references `.trellis/scripts` | Reject the change; Trellis is not a runtime dependency. |
 
 #### 5. Good/Base/Bad Cases
 
 - Good: `harness init`, create a task, append an attempt, append a judgment, append a reflection, then `harness validate` passes.
 - Good: `harness init`, append a policy candidate with evidence refs, then `harness validate` still passes.
+- Good: append a policy review snapshot for an existing candidate, then `harness validate` still passes.
 - Base: `harness init` alone creates required directories and an empty task manifest.
 - Bad: manually create an attempt for a missing task; `harness validate` must fail with an unknown task reference.
 
@@ -123,11 +131,13 @@ runtime.New(root string) *runtime.Runtime
 - Unit test `JudgmentRecord` creation under `raw/runs/<task-id>/judgments/`.
 - Unit test `ReflectionNote` JSON append plus Markdown lesson creation.
 - Unit test `PolicyCandidate` JSON append plus Markdown detail page creation.
+- Unit test `PolicyReviewSnapshot` JSON append plus Markdown page creation.
 - Unit test validation failures for invalid tasks and dangling attempts.
 - Unit test validation failures for dangling judgments and incomplete reflections.
 - Unit test validation failures for incomplete or invalid policy candidates.
 - Unit test validation failures for missing or invalid policy evidence refs.
-- CLI smoke test covering init -> task create -> attempt append -> judge append -> reflection append -> policy append -> validate.
+- Unit test validation failures for missing or drifted policy review snapshots.
+- CLI smoke test covering init -> task create -> attempt append -> judge append -> reflection append -> policy append -> policy review -> validate.
 - Tests must not mutate the real repository `.harness/` workspace.
 
 #### 7. Wrong vs Correct
@@ -170,5 +180,6 @@ if !report.OK {
 - Do judgment/reflection records maintain stable links to task/attempt and lesson page paths?
 - Do policy candidate records maintain stable links to archive detail pages and preserve the candidate/stable boundary?
 - Do policy candidate evidence refs point to real repo-local artifacts and preserve provenance needed for future gates?
+- Do policy review snapshots freeze candidate review inputs without performing promote/reject gate logic?
 - Do validation errors name the bad path or record field?
 - Are Chinese comments helpful for non-obvious Go/runtime boundaries without restating obvious assignments?

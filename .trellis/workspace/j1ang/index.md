@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 2
+- **Total Sessions**: 3
 - **Last Active**: 2026-05-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~77 | Active |
+| `journal-1.md` | ~116 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 3 | 2026-05-07 | 05-07-harness-judgment-reflection | `cd1e624`, `c081661`, `843c26c` | `main` |
 | 2 | 2026-05-07 | Build first Go Harness runtime slice | `f6ffa78`, `0562e78`, `eb4b736`, `db706b8` | `main` |
 | 1 | 2026-05-07 | Scaffold local Agent Harness workspace | `6df6ca4`, `4de7f0e` | `main` |
 <!-- @@@/auto:session-history -->

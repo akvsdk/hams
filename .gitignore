@@ -10,6 +10,8 @@
 
 # Dependency and build output
 node_modules/
+bin/
+/harness
 dist/
 build/
 coverage/

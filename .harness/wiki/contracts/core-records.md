@@ -1,0 +1,81 @@
+# Core Record Contracts
+
+这些对象是未来 Harness runtime 的稳定记录边界。MVP 只定义契约，不生成数据库 schema。
+
+## TaskSpec
+
+任务输入契约。
+
+| 字段 | 含义 |
+|---|---|
+| `task_id` | 稳定任务标识。 |
+| `goal` | 目标描述。 |
+| `constraints` | 硬约束、非目标、审批要求。 |
+| `workdir` | 执行工作目录。 |
+| `backend_role` | 期望执行角色或后端路由。 |
+
+## AttemptRecord
+
+执行轨迹和评估输入。
+
+| 字段 | 含义 |
+|---|---|
+| `attempt_id` | 单次尝试标识。 |
+| `task_id` | 对应任务。 |
+| `inputs` | 输入材料摘要和引用。 |
+| `outputs` | 输出摘要和产物路径。 |
+| `files_changed` | 变更文件列表。 |
+| `tests` | 检查、测试或人工验收结果。 |
+| `cost` | token、费用或资源消耗。 |
+| `latency` | 端到端耗时。 |
+
+## JudgmentRecord
+
+judge 输出和 meta-judge 输入。
+
+| 字段 | 含义 |
+|---|---|
+| `object_id` | 被评估对象。 |
+| `rubric_id` | 使用的评分标准版本。 |
+| `score` | 分数或等级。 |
+| `rationale` | 简明依据。 |
+| `confidence` | judge 自评置信度。 |
+| `judge_role` | 使用的 judge 角色或后端。 |
+
+## ReflectionNote
+
+可迁移失败经验。
+
+| 字段 | 含义 |
+|---|---|
+| `task_id` | 来源任务。 |
+| `failure_mode` | 失败类型。 |
+| `evidence` | 支撑证据。 |
+| `lesson` | 可复用经验。 |
+| `recommended_fix` | 建议修复动作。 |
+| `scope` | 适用范围和边界。 |
+
+## MemoryDelta
+
+记忆变更和溯源记录。
+
+| 字段 | 含义 |
+|---|---|
+| `affected_pages` | 受影响 wiki/schema 页面。 |
+| `source_refs` | 来源引用。 |
+| `old_hash` | 变更前 hash。 |
+| `new_hash` | 变更后 hash。 |
+| `stale_after` | 需要复查的时间或条件。 |
+
+## PolicyCandidate
+
+策略候选与晋升门禁。
+
+| 字段 | 含义 |
+|---|---|
+| `candidate_id` | 候选标识。 |
+| `changed_artifact` | 变更的 prompt、skill、workflow、routing 或 schema。 |
+| `expected_gain` | 预期收益。 |
+| `sandbox_result` | 沙盒评测结果。 |
+| `gate_status` | candidate、rejected、promoted、rolled_back 等状态。 |
+

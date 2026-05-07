@@ -193,3 +193,43 @@ Added structured evidence refs for PolicyCandidate, with CLI support, validation
 ### Next Steps
 
 - None - task complete
+
+
+## Session 6: 05-07-harness-policy-review-snapshot
+
+**Date**: 2026-05-07
+**Task**: 05-07-harness-policy-review-snapshot
+**Branch**: `main`
+
+### Summary
+
+Added PolicyReviewSnapshot as the stable review input artifact for policy candidates.
+
+### Main Changes
+
+- 新增 `PolicyReviewSnapshot` runtime 记录，冻结一个 PolicyCandidate 的评审输入。
+- 实现 `harness policy review --candidate ...`，从现有 candidate 复制字段和 evidence_refs，双写 JSONL manifest 与 Markdown snapshot 页。
+- 扩展 validate，检查 snapshot 必填字段、candidate 引用、字段漂移、evidence refs 和 snapshot 页面存在性。
+- 更新 CLI smoke test、runtime 单测、核心契约、runbook 和 backend quality spec。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5ca34ad` | (see git log) |
+| `a2985c2` | (see git log) |
+| `efbd747` | (see git log) |
+| `cc89461` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

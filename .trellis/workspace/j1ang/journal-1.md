@@ -153,3 +153,43 @@ Added the local PolicyCandidate runtime slice with append, dual-write, validatio
 ### Next Steps
 
 - None - task complete
+
+
+## Session 5: 05-07-05-07-harness-policy-evidence-links
+
+**Date**: 2026-05-07
+**Task**: 05-07-05-07-harness-policy-evidence-links
+**Branch**: `main`
+
+### Summary
+
+Added structured evidence refs for PolicyCandidate, with CLI support, validation, tests, and contract/spec updates.
+
+### Main Changes
+
+- 为 `PolicyCandidate` 增加 `evidence_refs` 结构化协议，引入 `EvidenceRef{kind,path}` 作为慢回路评审输入边界。
+- 扩展 `harness policy append`，支持重复 `--evidence-ref` 参数，并要求每个 candidate 至少带一个证据引用。
+- 扩展 `validate`，校验证据 kind/path、repo 边界、目标文件存在性，以及不同 evidence kind 的路径区域约束。
+- 更新 CLI smoke test、runtime 单测、核心契约和 backend quality spec，使后续 policy gate 可以直接消费 provenance。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `16ac635` | (see git log) |
+| `be353e0` | (see git log) |
+| `81dbecd` | (see git log) |
+| `d6261d8` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

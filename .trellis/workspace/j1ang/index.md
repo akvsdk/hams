@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 4
+- **Total Sessions**: 5
 - **Last Active**: 2026-05-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~155 | Active |
+| `journal-1.md` | ~195 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 5 | 2026-05-07 | 05-07-05-07-harness-policy-evidence-links | `16ac635`, `be353e0`, `81dbecd`, `d6261d8` | `main` |
 | 4 | 2026-05-07 | 05-07-05-07-harness-policy-candidate | `713b00a`, `03b6613`, `c0ac4a8` | `main` |
 | 3 | 2026-05-07 | 05-07-harness-judgment-reflection | `cd1e624`, `c081661`, `843c26c` | `main` |
 | 2 | 2026-05-07 | Build first Go Harness runtime slice | `f6ffa78`, `0562e78`, `eb4b736`, `db706b8` | `main` |

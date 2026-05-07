@@ -180,7 +180,7 @@ Added structured evidence refs for PolicyCandidate, with CLI support, validation
 | `16ac635` | (see git log) |
 | `be353e0` | (see git log) |
 | `81dbecd` | (see git log) |
-| `d6261d8` | (see git log) |
+| `9a35b9e` | (see git log) |
 
 ### Testing
 

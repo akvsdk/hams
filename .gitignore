@@ -18,7 +18,6 @@ coverage/
 __pycache__/
 *.py[cod]
 
-# Trellis local runtime state
-.trellis/workspace/
+# Trellis Python runtime state
 .trellis/**/__pycache__/
 .trellis/**/*.py[cod]

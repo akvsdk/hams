@@ -4,9 +4,21 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"harness/internal/runtime"
 )
+
+type multiValueFlag []string
+
+func (m *multiValueFlag) String() string {
+	return strings.Join(*m, ",")
+}
+
+func (m *multiValueFlag) Set(value string) error {
+	*m = append(*m, value)
+	return nil
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -179,7 +191,7 @@ func runReflection(rt *runtime.Runtime, args []string) error {
 
 func runPolicy(rt *runtime.Runtime, args []string) error {
 	if len(args) == 0 || args[0] != "append" {
-		return fmt.Errorf("usage: harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> [--status <candidate|rejected|promoted|rolled_back>]")
+		return fmt.Errorf("usage: harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
 	}
 
 	// policy append 只负责把候选策略记录成稳定工件，
@@ -191,6 +203,8 @@ func runPolicy(rt *runtime.Runtime, args []string) error {
 	expectedGain := flags.String("expected-gain", "", "expected gain")
 	sandboxResult := flags.String("sandbox-result", "", "sandbox result summary")
 	status := flags.String("status", "candidate", "candidate gate status")
+	var evidenceRefs multiValueFlag
+	flags.Var(&evidenceRefs, "evidence-ref", "evidence ref in <kind>:<repo-relative-path> form; repeatable")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -201,6 +215,7 @@ func runPolicy(rt *runtime.Runtime, args []string) error {
 		ExpectedGain:  *expectedGain,
 		SandboxResult: *sandboxResult,
 		GateStatus:    *status,
+		EvidenceRefs:  []string(evidenceRefs),
 	})
 	if err != nil {
 		return err
@@ -223,6 +238,6 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  attempt append --task <task-id> --summary <summary> --status <succeeded|failed|blocked|running>")
 	fmt.Fprintln(out, "  judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>")
 	fmt.Fprintln(out, "  reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
-	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> [--status <candidate|rejected|promoted|rolled_back>]")
+	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
 	fmt.Fprintln(out, "  validate")
 }

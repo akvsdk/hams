@@ -98,6 +98,14 @@ var allowedPolicyArtifactKinds = map[string]bool{
 	"schema":   true,
 }
 
+var allowedEvidenceKinds = map[string]bool{
+	"attempt":    true,
+	"judgment":   true,
+	"reflection": true,
+	"lesson":     true,
+	"doc":        true,
+}
+
 // Runtime performs local Harness workspace operations under Root.
 type Runtime struct {
 	Root string
@@ -147,6 +155,7 @@ type AppendPolicyCandidateOptions struct {
 	ExpectedGain  string
 	SandboxResult string
 	GateStatus    string
+	EvidenceRefs  []string
 }
 
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
@@ -206,13 +215,22 @@ type ReflectionNote struct {
 // 这里继续沿用 “结构化 JSONL + 人类可读 Markdown” 的双写模式，
 // 因为候选策略后续既要被程序筛选，也要被开发者直接审阅和回滚。
 type PolicyCandidate struct {
-	CandidateID     string    `json:"candidate_id"`
-	ChangedArtifact string    `json:"changed_artifact"`
-	ExpectedGain    string    `json:"expected_gain"`
-	SandboxResult   string    `json:"sandbox_result"`
-	GateStatus      string    `json:"gate_status"`
-	DetailPath      string    `json:"detail_path"`
-	CreatedAt       time.Time `json:"created_at"`
+	CandidateID     string        `json:"candidate_id"`
+	ChangedArtifact string        `json:"changed_artifact"`
+	ExpectedGain    string        `json:"expected_gain"`
+	SandboxResult   string        `json:"sandbox_result"`
+	GateStatus      string        `json:"gate_status"`
+	EvidenceRefs    []EvidenceRef `json:"evidence_refs"`
+	DetailPath      string        `json:"detail_path"`
+	CreatedAt       time.Time     `json:"created_at"`
+}
+
+// EvidenceRef names a review input that justifies a policy candidate.
+// 这里故意只保留 kind/path 两个字段，让协议先稳定下来；
+// 以后如果需要 score、excerpt、line refs，再在这个最小边界上扩展。
+type EvidenceRef struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
 }
 
 // RecordRef names an input material used by an attempt.
@@ -513,9 +531,17 @@ func (r *Runtime) AppendPolicyCandidate(opts AppendPolicyCandidateOptions) (Poli
 		GateStatus:      gateStatus,
 		CreatedAt:       createdAt,
 	}
+	evidenceRefs, err := parseEvidenceRefs(opts.EvidenceRefs)
+	if err != nil {
+		return PolicyCandidate{}, err
+	}
+	candidate.EvidenceRefs = evidenceRefs
 	candidate.DetailPath = filepath.ToSlash(filepath.Join(policiesRoot, candidate.CandidateID+".md"))
 	if err := validatePolicyCandidate(candidate); err != nil {
 		return PolicyCandidate{}, err
+	}
+	if errs := r.validateEvidenceTargets(candidate.EvidenceRefs); len(errs) > 0 {
+		return PolicyCandidate{}, errors.New(strings.Join(errs, "; "))
 	}
 
 	detailPath := r.path(candidate.DetailPath)
@@ -862,6 +888,7 @@ func (r *Runtime) validatePolicyManifest() []string {
 			"expected_gain",
 			"sandbox_result",
 			"gate_status",
+			"evidence_refs",
 			"detail_path",
 			"created_at",
 		); len(missing) > 0 {
@@ -883,6 +910,9 @@ func (r *Runtime) validatePolicyManifest() []string {
 		if !strings.HasPrefix(candidate.DetailPath, policiesRoot+"/") {
 			errs = append(errs, fmt.Sprintf("%s line %d: detail_path must stay under %s", PoliciesManifestPath, lineNo, policiesRoot))
 			continue
+		}
+		for _, err := range r.validateEvidenceTargets(candidate.EvidenceRefs) {
+			errs = append(errs, fmt.Sprintf("%s line %d: %s", PoliciesManifestPath, lineNo, err))
 		}
 		if !fileExists(r.path(candidate.DetailPath)) {
 			errs = append(errs, fmt.Sprintf("%s line %d: detail page missing at %s", PoliciesManifestPath, lineNo, candidate.DetailPath))
@@ -1036,6 +1066,14 @@ func validatePolicyCandidate(candidate PolicyCandidate) error {
 	if !allowedPolicyGateStatuses[candidate.GateStatus] {
 		errs = append(errs, fmt.Sprintf("gate_status must be one of %s", strings.Join(allowedPolicyGateStatusesList(), ", ")))
 	}
+	if len(candidate.EvidenceRefs) == 0 {
+		errs = append(errs, "evidence_refs must contain at least one ref")
+	}
+	for i, ref := range candidate.EvidenceRefs {
+		if err := validateEvidenceRef(ref); err != nil {
+			errs = append(errs, fmt.Sprintf("evidence_refs[%d]: %v", i, err))
+		}
+	}
 	if strings.TrimSpace(candidate.DetailPath) == "" {
 		errs = append(errs, "detail_path is required")
 	}
@@ -1069,6 +1107,15 @@ func allowedPolicyGateStatusesList() []string {
 func allowedPolicyArtifactKindsList() []string {
 	kinds := make([]string, 0, len(allowedPolicyArtifactKinds))
 	for kind := range allowedPolicyArtifactKinds {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
+func allowedEvidenceKindsList() []string {
+	kinds := make([]string, 0, len(allowedEvidenceKinds))
+	for kind := range allowedEvidenceKinds {
 		kinds = append(kinds, kind)
 	}
 	sort.Strings(kinds)
@@ -1190,6 +1237,84 @@ func cleanStrings(values []string) []string {
 	return out
 }
 
+func parseEvidenceRefs(values []string) ([]EvidenceRef, error) {
+	refs := make([]EvidenceRef, 0, len(values))
+	for _, value := range values {
+		ref, err := parseEvidenceRef(value)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
+}
+
+func parseEvidenceRef(value string) (EvidenceRef, error) {
+	kind, path, ok := strings.Cut(strings.TrimSpace(value), ":")
+	if !ok {
+		return EvidenceRef{}, errors.New("evidence_ref must use <kind>:<path> format")
+	}
+	ref := EvidenceRef{
+		Kind: strings.TrimSpace(kind),
+		Path: normalizeRepoRelativePath(path),
+	}
+	if err := validateEvidenceRef(ref); err != nil {
+		return EvidenceRef{}, err
+	}
+	return ref, nil
+}
+
+func validateEvidenceRef(ref EvidenceRef) error {
+	var errs []string
+	if !allowedEvidenceKinds[ref.Kind] {
+		errs = append(errs, fmt.Sprintf("kind must be one of %s", strings.Join(allowedEvidenceKindsList(), ", ")))
+	}
+	if err := validateRepoRelativePath(ref.Path); err != nil {
+		errs = append(errs, fmt.Sprintf("path %q: %v", ref.Path, err))
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func (r *Runtime) validateEvidenceTargets(refs []EvidenceRef) []string {
+	var errs []string
+	for _, ref := range refs {
+		if err := r.validateEvidenceTarget(ref); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	return errs
+}
+
+func (r *Runtime) validateEvidenceTarget(ref EvidenceRef) error {
+	if !fileExists(r.path(ref.Path)) {
+		return fmt.Errorf("evidence_ref %s:%s does not exist", ref.Kind, ref.Path)
+	}
+	switch ref.Kind {
+	case "attempt":
+		if err := expectAttemptEvidencePath(ref.Path); err != nil {
+			return fmt.Errorf("evidence_ref %s:%s: %v", ref.Kind, ref.Path, err)
+		}
+	case "judgment":
+		if err := expectJudgmentEvidencePath(ref.Path); err != nil {
+			return fmt.Errorf("evidence_ref %s:%s: %v", ref.Kind, ref.Path, err)
+		}
+	case "reflection":
+		if err := expectReflectionEvidencePath(ref.Path); err != nil {
+			return fmt.Errorf("evidence_ref %s:%s: %v", ref.Kind, ref.Path, err)
+		}
+	case "lesson":
+		if err := expectLessonEvidencePath(ref.Path); err != nil {
+			return fmt.Errorf("evidence_ref %s:%s: %v", ref.Kind, ref.Path, err)
+		}
+	case "doc":
+		// doc 只要求文件真实存在且路径留在 repo 内；具体分类留给上层流程。
+	}
+	return nil
+}
+
 func normalizeRepoRelativePath(path string) string {
 	path = filepath.ToSlash(strings.TrimSpace(path))
 	path = strings.TrimPrefix(path, "./")
@@ -1234,6 +1359,52 @@ func splitChangedArtifact(value string) (string, string, error) {
 	return kind, path, nil
 }
 
+func expectAttemptEvidencePath(path string) error {
+	if !strings.HasPrefix(path, attemptsRoot+"/") {
+		return fmt.Errorf("attempt evidence must stay under %s", attemptsRoot)
+	}
+	if filepath.Ext(path) != ".json" {
+		return errors.New("attempt evidence must point to a .json file")
+	}
+	if filepath.Base(filepath.Dir(path)) == judgmentsDirName {
+		return errors.New("attempt evidence must not point into the judgments directory")
+	}
+	return nil
+}
+
+func expectJudgmentEvidencePath(path string) error {
+	if !strings.HasPrefix(path, attemptsRoot+"/") {
+		return fmt.Errorf("judgment evidence must stay under %s", attemptsRoot)
+	}
+	if filepath.Ext(path) != ".json" {
+		return errors.New("judgment evidence must point to a .json file")
+	}
+	if filepath.Base(filepath.Dir(path)) != judgmentsDirName {
+		return errors.New("judgment evidence must point into the judgments directory")
+	}
+	return nil
+}
+
+func expectReflectionEvidencePath(path string) error {
+	if path == ReflectionsManifestPath {
+		return nil
+	}
+	if strings.HasPrefix(path, lessonsRoot+"/") && filepath.Ext(path) == ".md" {
+		return nil
+	}
+	return fmt.Errorf("reflection evidence must point to %s or a lesson page under %s", ReflectionsManifestPath, lessonsRoot)
+}
+
+func expectLessonEvidencePath(path string) error {
+	if !strings.HasPrefix(path, lessonsRoot+"/") {
+		return fmt.Errorf("lesson evidence must stay under %s", lessonsRoot)
+	}
+	if filepath.Ext(path) != ".md" {
+		return errors.New("lesson evidence must point to a .md file")
+	}
+	return nil
+}
+
 func renderLessonMarkdown(reflection ReflectionNote) string {
 	// Markdown lesson 不是结构化记录的替代品，而是给人类维护者阅读、引用和二次编辑的视图层。
 	// JSON 保证机器稳定消费；Markdown 保证经验能进入 wiki 工作流。
@@ -1260,6 +1431,10 @@ func renderLessonMarkdown(reflection ReflectionNote) string {
 }
 
 func renderPolicyCandidateMarkdown(candidate PolicyCandidate) string {
+	var evidenceLines strings.Builder
+	for _, ref := range candidate.EvidenceRefs {
+		evidenceLines.WriteString(fmt.Sprintf("- %s: %s\n", ref.Kind, ref.Path))
+	}
 	return fmt.Sprintf(`# Policy Candidate: %s
 
 - Candidate ID: %s
@@ -1274,5 +1449,9 @@ func renderPolicyCandidateMarkdown(candidate PolicyCandidate) string {
 ## Sandbox Result
 
 %s
-`, candidate.CandidateID, candidate.CandidateID, candidate.ChangedArtifact, candidate.GateStatus, candidate.CreatedAt.Format(time.RFC3339), candidate.ExpectedGain, candidate.SandboxResult)
+
+## Evidence Refs
+
+%s
+`, candidate.CandidateID, candidate.CandidateID, candidate.ChangedArtifact, candidate.GateStatus, candidate.CreatedAt.Format(time.RFC3339), candidate.ExpectedGain, candidate.SandboxResult, evidenceLines.String())
 }

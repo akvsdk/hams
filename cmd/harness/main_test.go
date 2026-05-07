@@ -45,7 +45,18 @@ func TestRunCLICreatesTaskAttemptAndValidatesWorkspace(t *testing.T) {
 	if err := run([]string{"reflection", "append", "--task", taskID, "--failure-mode", "thin-coverage", "--evidence", "judge needed extra checks", "--lesson", "capture lessons next to validation", "--recommended-fix", "record both machine and human views", "--scope", "runtime"}); err != nil {
 		t.Fatalf("run reflection append: %v", err)
 	}
-	if err := run([]string{"policy", "append", "--artifact", "skill", "--path", ".harness/skills/candidate/retry-loop.md", "--expected-gain", "reduce repeated retries", "--sandbox-result", "review-only candidate record"}); err != nil {
+	judgmentID := findFirstJSONBaseName(t, filepath.Join(root, ".harness/raw/runs", taskID, "judgments"))
+	lessonPath := findFirstRelativePath(t, root, filepath.Join(root, ".harness/wiki/lessons"), ".md")
+	if err := run([]string{
+		"policy", "append",
+		"--artifact", "skill",
+		"--path", ".harness/skills/candidate/retry-loop.md",
+		"--expected-gain", "reduce repeated retries",
+		"--sandbox-result", "review-only candidate record",
+		"--evidence-ref", "attempt:.harness/raw/runs/" + taskID + "/" + attemptID + ".json",
+		"--evidence-ref", "judgment:.harness/raw/runs/" + taskID + "/judgments/" + judgmentID + ".json",
+		"--evidence-ref", "lesson:" + lessonPath,
+	}); err != nil {
 		t.Fatalf("run policy append: %v", err)
 	}
 	if err := run([]string{"validate"}); err != nil {
@@ -89,5 +100,27 @@ func findFirstJSONBaseName(t *testing.T, dir string) string {
 		return strings.TrimSuffix(entry.Name(), ".json")
 	}
 	t.Fatalf("no json files found in %s", dir)
+	return ""
+}
+
+func findFirstRelativePath(t *testing.T, root, dir, ext string) string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ext {
+			continue
+		}
+		abs := filepath.Join(dir, entry.Name())
+		rel, err := filepath.Rel(root, abs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(rel)
+	}
+	t.Fatalf("no %s files found in %s", ext, dir)
 	return ""
 }

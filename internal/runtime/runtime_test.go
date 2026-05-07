@@ -257,6 +257,44 @@ func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
 	if err := rt.InitWorkspace(); err != nil {
 		t.Fatal(err)
 	}
+	task, err := rt.CreateTask(CreateTaskOptions{
+		Goal:    "Support policy evidence refs",
+		Workdir: "/tmp/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := rt.AppendAttempt(AppendAttemptOptions{
+		TaskID:  task.TaskID,
+		Summary: "candidate baseline attempt",
+		Status:  AttemptSucceeded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	judgment, err := rt.AppendJudgment(AppendJudgmentOptions{
+		TaskID:     task.TaskID,
+		AttemptID:  attempt.AttemptID,
+		RubricID:   "rubric-v1",
+		Score:      "pass",
+		Rationale:  "baseline is stable",
+		Confidence: "high",
+		JudgeRole:  "judge",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reflection, err := rt.AppendReflection(AppendReflectionOptions{
+		TaskID:         task.TaskID,
+		FailureMode:    "manual-loop",
+		Evidence:       "review still required hand inspection",
+		Lesson:         "attach evidence links to candidate records",
+		RecommendedFix: "store explicit refs to attempt and judgment artifacts",
+		Scope:          "policy review",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	candidate, err := rt.AppendPolicyCandidate(AppendPolicyCandidateOptions{
 		ArtifactKind:  "skill",
@@ -264,6 +302,11 @@ func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
 		ExpectedGain:  "reduce repeated manual retry prompting",
 		SandboxResult: "local dry run shows fewer repeated fixes",
 		GateStatus:    "candidate",
+		EvidenceRefs: []string{
+			"attempt:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, attempt.AttemptID+".json")),
+			"judgment:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, judgmentsDirName, judgment.JudgmentID+".json")),
+			"lesson:" + reflection.LessonPath,
+		},
 	})
 	if err != nil {
 		t.Fatalf("AppendPolicyCandidate() error = %v", err)
@@ -273,7 +316,7 @@ func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("policy records = %d", len(records))
 	}
-	if records[0].CandidateID != candidate.CandidateID || records[0].DetailPath == "" {
+	if records[0].CandidateID != candidate.CandidateID || records[0].DetailPath == "" || len(records[0].EvidenceRefs) != 3 {
 		t.Fatalf("unexpected policy record: %#v", records[0])
 	}
 
@@ -283,7 +326,7 @@ func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
 		t.Fatalf("detail page missing: %v", err)
 	}
 	content := string(data)
-	for _, want := range []string{candidate.CandidateID, candidate.ChangedArtifact, candidate.ExpectedGain} {
+	for _, want := range []string{candidate.CandidateID, candidate.ChangedArtifact, candidate.ExpectedGain, "attempt:", "judgment:", "lesson:"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("detail page missing %q:\n%s", want, content)
 		}
@@ -390,7 +433,7 @@ func TestValidateRejectsIncompletePolicyCandidate(t *testing.T) {
 
 	lines := strings.Join([]string{
 		`{"candidate_id":"policy-1","changed_artifact":"skill:.harness/skills/candidate/retry-loop.md","expected_gain":"reduce retries","sandbox_result":"baseline pending","gate_status":"candidate","created_at":"2026-05-07T10:11:12Z"}`,
-		`{"candidate_id":"policy-2","changed_artifact":"skill:../outside.md","expected_gain":"","sandbox_result":"no baseline","gate_status":"pending","detail_path":".harness/archive/policies/policy-2.md","created_at":"2026-05-07T10:11:12Z"}`,
+		`{"candidate_id":"policy-2","changed_artifact":"skill:../outside.md","expected_gain":"","sandbox_result":"no baseline","gate_status":"pending","evidence_refs":[{"kind":"attempt","path":"../outside.json"}],"detail_path":".harness/archive/policies/policy-2.md","created_at":"2026-05-07T10:11:12Z"}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(root, PoliciesManifestPath), []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
@@ -403,9 +446,10 @@ func TestValidateRejectsIncompletePolicyCandidate(t *testing.T) {
 
 	joined := strings.Join(report.Errors, "\n")
 	for _, want := range []string{
-		"missing required field(s): detail_path",
+		"missing required field(s): evidence_refs, detail_path",
 		"expected_gain is required",
 		`changed_artifact path "../outside.md": must stay inside the repo`,
+		`evidence_refs[0]: path "../outside.json": must stay inside the repo`,
 		"gate_status must be one of candidate, promoted, rejected, rolled_back",
 	} {
 		if !strings.Contains(joined, want) {
@@ -469,7 +513,7 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempt := readAttempts(t, rt.Root, task.TaskID)[0]
-	if _, err := rt.AppendJudgment(AppendJudgmentOptions{
+	judgment, err := rt.AppendJudgment(AppendJudgmentOptions{
 		TaskID:     task.TaskID,
 		AttemptID:  attempt.AttemptID,
 		RubricID:   "rubric-v1",
@@ -477,17 +521,19 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 		Rationale:  "green checks",
 		Confidence: "high",
 		JudgeRole:  "judge",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.AppendReflection(AppendReflectionOptions{
+	reflection, err := rt.AppendReflection(AppendReflectionOptions{
 		TaskID:         task.TaskID,
 		FailureMode:    "regression-gap",
 		Evidence:       "judge found a gap before release",
 		Lesson:         "capture lessons as part of validation",
 		RecommendedFix: "write both JSON and markdown records",
 		Scope:          "local harness runtime",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rt.AppendPolicyCandidate(AppendPolicyCandidateOptions{
@@ -496,6 +542,11 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 		ExpectedGain:  "make candidate workflow reviewable before promotion",
 		SandboxResult: "record-only slice validates and diff remains readable",
 		GateStatus:    "candidate",
+		EvidenceRefs: []string{
+			"attempt:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, attempt.AttemptID+".json")),
+			"judgment:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, judgmentsDirName, judgment.JudgmentID+".json")),
+			"lesson:" + reflection.LessonPath,
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}

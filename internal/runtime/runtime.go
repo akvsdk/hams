@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -354,6 +355,17 @@ func (r *Runtime) readTasks() ([]TaskSpec, []string) {
 		if line == "" {
 			continue
 		}
+		if missing := missingJSONFields([]byte(line),
+			"task_id",
+			"goal",
+			"constraints",
+			"workdir",
+			"backend_role",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s line %d: missing required field(s): %s", TasksManifestPath, lineNo, strings.Join(missing, ", ")))
+			continue
+		}
 		var task TaskSpec
 		if err := json.Unmarshal([]byte(line), &task); err != nil {
 			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", TasksManifestPath, lineNo, err))
@@ -379,8 +391,28 @@ func (r *Runtime) validateAttemptFiles(taskIDs map[string]bool) []string {
 			return nil
 		}
 		rel, _ := filepath.Rel(r.Root, path)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: cannot read: %v", filepath.ToSlash(rel), err))
+			return nil
+		}
+		if missing := missingJSONFields(data,
+			"attempt_id",
+			"task_id",
+			"status",
+			"inputs",
+			"outputs",
+			"files_changed",
+			"tests",
+			"cost",
+			"latency",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s: missing required field(s): %s", filepath.ToSlash(rel), strings.Join(missing, ", ")))
+			return nil
+		}
 		var attempt AttemptRecord
-		if err := readJSONFile(path, &attempt); err != nil {
+		if err := readJSONBytes(data, &attempt); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: invalid JSON: %v", filepath.ToSlash(rel), err))
 			return nil
 		}
@@ -505,12 +537,15 @@ func fileExists(path string) bool {
 }
 
 func readJSONFile(path string, out any) error {
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
+	return readJSONBytes(data, out)
+}
+
+func readJSONBytes(data []byte, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(out); err != nil {
 		return err
 	}
@@ -518,6 +553,22 @@ func readJSONFile(path string, out any) error {
 		return errors.New("file contains multiple JSON values")
 	}
 	return nil
+}
+
+func missingJSONFields(data []byte, fields ...string) []string {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return nil
+	}
+
+	missing := make([]string, 0, len(fields))
+	for _, field := range fields {
+		value, ok := object[field]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			missing = append(missing, field)
+		}
+	}
+	return missing
 }
 
 func makeID(prefix string, at time.Time, text string) string {

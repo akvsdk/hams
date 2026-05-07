@@ -155,13 +155,26 @@ func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(root, TasksManifestPath), []byte(`{"task_id":"","goal":"","workdir":""}`+"\n"), 0o644); err != nil {
+	taskLine := `{"task_id":"","goal":"","constraints":[],"workdir":"","backend_role":"","created_at":"2026-05-07T10:11:12Z"}`
+	if err := os.WriteFile(filepath.Join(root, TasksManifestPath), []byte(taskLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, ".harness/raw/runs/task-missing"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".harness/raw/runs/task-missing/attempt-1.json"), []byte(`{"attempt_id":"attempt-1","task_id":"task-missing","status":"succeeded","outputs":{"summary":"ok"}}`), 0o644); err != nil {
+	attemptJSON := `{
+		"attempt_id":"attempt-1",
+		"task_id":"task-missing",
+		"status":"succeeded",
+		"inputs":[],
+		"outputs":{"summary":"ok","artifacts":[]},
+		"files_changed":[],
+		"tests":[],
+		"cost":{"tokens":0,"usd":0},
+		"latency":{"milliseconds":0},
+		"created_at":"2026-05-07T10:11:12Z"
+	}`
+	if err := os.WriteFile(filepath.Join(root, ".harness/raw/runs/task-missing/attempt-1.json"), []byte(attemptJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,6 +185,48 @@ func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 
 	joined := strings.Join(report.Errors, "\n")
 	for _, want := range []string{"task_id is required", "goal is required", "references unknown task"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("validation errors missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestValidateRejectsMissingRequiredJSONFields(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+
+	taskLine := `{"task_id":"task-1","goal":"demo","workdir":"/tmp/project","created_at":"2026-05-07T10:11:12Z"}`
+	if err := os.WriteFile(filepath.Join(root, TasksManifestPath), []byte(taskLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	attemptDir := filepath.Join(root, ".harness/raw/runs/task-1")
+	if err := os.MkdirAll(attemptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attemptJSON := `{
+		"attempt_id":"attempt-1",
+		"task_id":"task-1",
+		"status":"succeeded",
+		"outputs":{"summary":"ok"},
+		"created_at":"2026-05-07T10:11:12Z"
+	}`
+	if err := os.WriteFile(filepath.Join(attemptDir, "attempt-1.json"), []byte(attemptJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+
+	joined := strings.Join(report.Errors, "\n")
+	for _, want := range []string{
+		"missing required field(s): constraints, backend_role",
+		"missing required field(s): inputs, files_changed, tests, cost, latency",
+	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("validation errors missing %q:\n%s", want, joined)
 		}

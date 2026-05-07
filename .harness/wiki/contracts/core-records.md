@@ -88,6 +88,15 @@ MVP 采用双写：
 | `new_hash` | 变更后 hash。 |
 | `stale_after` | 需要复查的时间或条件。 |
 
+## EvidenceRef
+
+策略评审输入引用。
+
+| 字段 | 含义 |
+|---|---|
+| `kind` | 证据类型：`attempt`、`judgment`、`reflection`、`lesson`、`doc`。 |
+| `path` | repo-relative 文件路径。必须留在当前仓库内。 |
+
 ## PolicyCandidate
 
 策略候选与晋升门禁。
@@ -99,6 +108,7 @@ MVP 采用双写：
 | `expected_gain` | 预期收益。 |
 | `sandbox_result` | 沙盒评测结果。 |
 | `gate_status` | candidate、rejected、promoted、rolled_back 等状态。 |
+| `evidence_refs` | 支撑该 candidate 的结构化证据引用列表。 |
 | `detail_path` | 对应 Markdown 详情页路径。 |
 | `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
 
@@ -106,3 +116,9 @@ MVP 采用双写：
 
 - 结构化记录追加到 `.harness/state/manifests/policies.jsonl`
 - 可读详情页写入 `.harness/archive/policies/<candidate-id>.md`
+
+当前切片要求：
+
+- 每个 `PolicyCandidate` 至少包含一个 `evidence_ref`
+- `changed_artifact` 继续使用 `<kind>:<repo-relative-path>`
+- `evidence_refs[].path` 必须是 repo-relative 且不能逃逸出仓库根目录

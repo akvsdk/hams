@@ -104,6 +104,9 @@ go run ./cmd/harness policy append \
   --path ".harness/skills/candidate/retry-loop.md" \
   --expected-gain "减少重复 retry 提示和人工判断" \
   --sandbox-result "本地评审表明 slow-loop 候选已可审计" \
+  --evidence-ref "attempt:.harness/raw/runs/<task-id>/<attempt-id>.json" \
+  --evidence-ref "judgment:.harness/raw/runs/<task-id>/judgments/<judgment-id>.json" \
+  --evidence-ref "lesson:.harness/wiki/lessons/<reflection-id>.md" \
   --status candidate
 ```
 
@@ -123,6 +126,7 @@ go run ./cmd/harness policy append \
 - `schema`
 
 这个 slice 只负责记录候选策略，不负责 promotion、rollback、leaderboard 或真实 sandbox gate 自动化。
+同时要求每个 candidate 至少带一个 `--evidence-ref`，让后续 gate 能直接消费 provenance，而不是再回头补链路。
 
 ## Validate
 
@@ -139,6 +143,7 @@ go run ./cmd/harness validate
 - `JudgmentRecord` JSON 是否完整，且是否引用已有 task/attempt。
 - `ReflectionNote` manifest 是否完整，且是否存在配套 Markdown lesson 页。
 - `PolicyCandidate` manifest 是否完整，`gate_status` / `changed_artifact` 是否合法，且是否存在配套 Markdown detail 页。
+- `PolicyCandidate.evidence_refs` 是否存在，kind/path 是否合法，目标文件是否真实存在且落在预期区域。
 
 ## Boundary
 

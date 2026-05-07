@@ -38,6 +38,8 @@ func run(args []string) error {
 		return runJudge(rt, args[1:])
 	case "reflection":
 		return runReflection(rt, args[1:])
+	case "policy":
+		return runPolicy(rt, args[1:])
 	case "validate":
 		report := rt.Validate()
 		if report.OK {
@@ -175,13 +177,45 @@ func runReflection(rt *runtime.Runtime, args []string) error {
 	return nil
 }
 
+func runPolicy(rt *runtime.Runtime, args []string) error {
+	if len(args) == 0 || args[0] != "append" {
+		return fmt.Errorf("usage: harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> [--status <candidate|rejected|promoted|rolled_back>]")
+	}
+
+	// policy append 只负责把候选策略记录成稳定工件，
+	// 不在这一版里偷偷做 gate、promotion 或 rollout 自动化。
+	flags := flag.NewFlagSet("policy append", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	artifact := flags.String("artifact", "", "artifact kind")
+	path := flags.String("path", "", "repo-relative artifact path")
+	expectedGain := flags.String("expected-gain", "", "expected gain")
+	sandboxResult := flags.String("sandbox-result", "", "sandbox result summary")
+	status := flags.String("status", "candidate", "candidate gate status")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+
+	candidate, err := rt.AppendPolicyCandidate(runtime.AppendPolicyCandidateOptions{
+		ArtifactKind:  *artifact,
+		ArtifactPath:  *path,
+		ExpectedGain:  *expectedGain,
+		SandboxResult: *sandboxResult,
+		GateStatus:    *status,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, candidate.CandidateID)
+	return nil
+}
+
 func usage() error {
 	printUsage(os.Stderr)
-	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|validate>")
+	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|policy|validate>")
 }
 
 func printUsage(out *os.File) {
-	fmt.Fprintln(out, "usage: harness <init|task|attempt|judge|reflection|validate>")
+	fmt.Fprintln(out, "usage: harness <init|task|attempt|judge|reflection|policy|validate>")
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "commands:")
 	fmt.Fprintln(out, "  init")
@@ -189,5 +223,6 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  attempt append --task <task-id> --summary <summary> --status <succeeded|failed|blocked|running>")
 	fmt.Fprintln(out, "  judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>")
 	fmt.Fprintln(out, "  reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
+	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> [--status <candidate|rejected|promoted|rolled_back>]")
 	fmt.Fprintln(out, "  validate")
 }

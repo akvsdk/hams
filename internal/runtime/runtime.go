@@ -24,10 +24,13 @@ const (
 	TasksManifestPath = ".harness/state/manifests/tasks.jsonl"
 	// ReflectionsManifestPath 保存结构化反思记录，保持 append-only 方便后续做 lesson 演化审计。
 	ReflectionsManifestPath = ".harness/state/manifests/reflections.jsonl"
+	// PoliciesManifestPath 保存策略候选的结构化记录，供后续 gate/leaderboard 自动化消费。
+	PoliciesManifestPath = ".harness/state/manifests/policies.jsonl"
 
 	attemptsRoot     = ".harness/raw/runs"
 	judgmentsDirName = "judgments"
 	lessonsRoot      = ".harness/wiki/lessons"
+	policiesRoot     = ".harness/archive/policies"
 )
 
 const (
@@ -80,6 +83,21 @@ var allowedAttemptStatuses = map[string]bool{
 	AttemptRunning:   true,
 }
 
+var allowedPolicyGateStatuses = map[string]bool{
+	"candidate":   true,
+	"rejected":    true,
+	"promoted":    true,
+	"rolled_back": true,
+}
+
+var allowedPolicyArtifactKinds = map[string]bool{
+	"prompt":   true,
+	"skill":    true,
+	"workflow": true,
+	"routing":  true,
+	"schema":   true,
+}
+
 // Runtime performs local Harness workspace operations under Root.
 type Runtime struct {
 	Root string
@@ -120,6 +138,15 @@ type AppendReflectionOptions struct {
 	Lesson         string
 	RecommendedFix string
 	Scope          string
+}
+
+// AppendPolicyCandidateOptions contains user input for appending a PolicyCandidate.
+type AppendPolicyCandidateOptions struct {
+	ArtifactKind  string
+	ArtifactPath  string
+	ExpectedGain  string
+	SandboxResult string
+	GateStatus    string
 }
 
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
@@ -173,6 +200,19 @@ type ReflectionNote struct {
 	Scope          string    `json:"scope"`
 	LessonPath     string    `json:"lesson_path"`
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+// PolicyCandidate stores one slow-loop strategy candidate plus its review page.
+// 这里继续沿用 “结构化 JSONL + 人类可读 Markdown” 的双写模式，
+// 因为候选策略后续既要被程序筛选，也要被开发者直接审阅和回滚。
+type PolicyCandidate struct {
+	CandidateID     string    `json:"candidate_id"`
+	ChangedArtifact string    `json:"changed_artifact"`
+	ExpectedGain    string    `json:"expected_gain"`
+	SandboxResult   string    `json:"sandbox_result"`
+	GateStatus      string    `json:"gate_status"`
+	DetailPath      string    `json:"detail_path"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // RecordRef names an input material used by an attempt.
@@ -244,7 +284,15 @@ func (r *Runtime) InitWorkspace() error {
 	if err != nil {
 		return fmt.Errorf("create reflection manifest %s: %w", ReflectionsManifestPath, err)
 	}
-	return reflections.Close()
+	if err := reflections.Close(); err != nil {
+		return err
+	}
+
+	policies, err := os.OpenFile(r.path(PoliciesManifestPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("create policy manifest %s: %w", PoliciesManifestPath, err)
+	}
+	return policies.Close()
 }
 
 // CreateTask appends a TaskSpec to the task manifest and returns the persisted
@@ -443,6 +491,47 @@ func (r *Runtime) AppendReflection(opts AppendReflectionOptions) (ReflectionNote
 	return reflection, nil
 }
 
+// AppendPolicyCandidate appends a structured policy candidate and a paired markdown detail page.
+func (r *Runtime) AppendPolicyCandidate(opts AppendPolicyCandidateOptions) (PolicyCandidate, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return PolicyCandidate{}, err
+	}
+
+	artifactKind := strings.TrimSpace(opts.ArtifactKind)
+	artifactPath := normalizeRepoRelativePath(opts.ArtifactPath)
+	gateStatus := strings.TrimSpace(opts.GateStatus)
+	if gateStatus == "" {
+		gateStatus = "candidate"
+	}
+
+	createdAt := r.Now().UTC()
+	candidate := PolicyCandidate{
+		CandidateID:     makeID("policy", createdAt, artifactKind+" "+artifactPath),
+		ChangedArtifact: joinChangedArtifact(artifactKind, artifactPath),
+		ExpectedGain:    strings.TrimSpace(opts.ExpectedGain),
+		SandboxResult:   strings.TrimSpace(opts.SandboxResult),
+		GateStatus:      gateStatus,
+		CreatedAt:       createdAt,
+	}
+	candidate.DetailPath = filepath.ToSlash(filepath.Join(policiesRoot, candidate.CandidateID+".md"))
+	if err := validatePolicyCandidate(candidate); err != nil {
+		return PolicyCandidate{}, err
+	}
+
+	detailPath := r.path(candidate.DetailPath)
+	if fileExists(detailPath) {
+		return PolicyCandidate{}, fmt.Errorf("detail page already exists for candidate %s", candidate.CandidateID)
+	}
+	if err := os.WriteFile(detailPath, []byte(renderPolicyCandidateMarkdown(candidate)), 0o644); err != nil {
+		return PolicyCandidate{}, fmt.Errorf("write policy detail page: %w", err)
+	}
+	if err := appendJSONLine(r.path(PoliciesManifestPath), candidate); err != nil {
+		_ = os.Remove(detailPath)
+		return PolicyCandidate{}, err
+	}
+	return candidate, nil
+}
+
 // Validate checks workspace shape and record consistency. It returns every
 // issue it can find in one pass so the caller can fix files in batches.
 func (r *Runtime) Validate() ValidationReport {
@@ -478,6 +567,7 @@ func (r *Runtime) Validate() ValidationReport {
 	errs = append(errs, attemptErrs...)
 	errs = append(errs, r.validateJudgmentFiles(taskIDs)...)
 	errs = append(errs, r.validateReflectionManifest(taskIDs)...)
+	errs = append(errs, r.validatePolicyManifest()...)
 
 	return ValidationReport{
 		OK:     len(errs) == 0,
@@ -745,6 +835,66 @@ func (r *Runtime) validateReflectionManifest(taskIDs map[string]bool) []string {
 	return errs
 }
 
+func (r *Runtime) validatePolicyManifest() []string {
+	path := r.path(PoliciesManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: cannot open: %v", PoliciesManifestPath, err)}
+	}
+	defer file.Close()
+
+	var errs []string
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if missing := missingJSONFields([]byte(line),
+			"candidate_id",
+			"changed_artifact",
+			"expected_gain",
+			"sandbox_result",
+			"gate_status",
+			"detail_path",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s line %d: missing required field(s): %s", PoliciesManifestPath, lineNo, strings.Join(missing, ", ")))
+			continue
+		}
+		var candidate PolicyCandidate
+		if err := json.Unmarshal([]byte(line), &candidate); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", PoliciesManifestPath, lineNo, err))
+			continue
+		}
+		if err := validatePolicyCandidate(candidate); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", PoliciesManifestPath, lineNo, err))
+		}
+		if seen[candidate.CandidateID] {
+			errs = append(errs, fmt.Sprintf("%s line %d: duplicate candidate_id %s", PoliciesManifestPath, lineNo, candidate.CandidateID))
+		}
+		seen[candidate.CandidateID] = true
+		if !strings.HasPrefix(candidate.DetailPath, policiesRoot+"/") {
+			errs = append(errs, fmt.Sprintf("%s line %d: detail_path must stay under %s", PoliciesManifestPath, lineNo, policiesRoot))
+			continue
+		}
+		if !fileExists(r.path(candidate.DetailPath)) {
+			errs = append(errs, fmt.Sprintf("%s line %d: detail page missing at %s", PoliciesManifestPath, lineNo, candidate.DetailPath))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PoliciesManifestPath, err))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func validateTask(task TaskSpec) error {
 	var errs []string
 	if strings.TrimSpace(task.TaskID) == "" {
@@ -861,6 +1011,43 @@ func validateReflection(reflection ReflectionNote) error {
 	return nil
 }
 
+func validatePolicyCandidate(candidate PolicyCandidate) error {
+	var errs []string
+	if strings.TrimSpace(candidate.CandidateID) == "" {
+		errs = append(errs, "candidate_id is required")
+	}
+	kind, path, err := splitChangedArtifact(candidate.ChangedArtifact)
+	if err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		if !allowedPolicyArtifactKinds[kind] {
+			errs = append(errs, fmt.Sprintf("artifact kind must be one of %s", strings.Join(allowedPolicyArtifactKindsList(), ", ")))
+		}
+		if err := validateRepoRelativePath(path); err != nil {
+			errs = append(errs, fmt.Sprintf("changed_artifact path %q: %v", path, err))
+		}
+	}
+	if strings.TrimSpace(candidate.ExpectedGain) == "" {
+		errs = append(errs, "expected_gain is required")
+	}
+	if strings.TrimSpace(candidate.SandboxResult) == "" {
+		errs = append(errs, "sandbox_result is required")
+	}
+	if !allowedPolicyGateStatuses[candidate.GateStatus] {
+		errs = append(errs, fmt.Sprintf("gate_status must be one of %s", strings.Join(allowedPolicyGateStatusesList(), ", ")))
+	}
+	if strings.TrimSpace(candidate.DetailPath) == "" {
+		errs = append(errs, "detail_path is required")
+	}
+	if candidate.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
 func allowedStatuses() []string {
 	statuses := make([]string, 0, len(allowedAttemptStatuses))
 	for status := range allowedAttemptStatuses {
@@ -868,6 +1055,24 @@ func allowedStatuses() []string {
 	}
 	sort.Strings(statuses)
 	return statuses
+}
+
+func allowedPolicyGateStatusesList() []string {
+	statuses := make([]string, 0, len(allowedPolicyGateStatuses))
+	for status := range allowedPolicyGateStatuses {
+		statuses = append(statuses, status)
+	}
+	sort.Strings(statuses)
+	return statuses
+}
+
+func allowedPolicyArtifactKindsList() []string {
+	kinds := make([]string, 0, len(allowedPolicyArtifactKinds))
+	for kind := range allowedPolicyArtifactKinds {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return kinds
 }
 
 func appendJSONLine(path string, value any) error {
@@ -985,6 +1190,50 @@ func cleanStrings(values []string) []string {
 	return out
 }
 
+func normalizeRepoRelativePath(path string) string {
+	path = filepath.ToSlash(strings.TrimSpace(path))
+	path = strings.TrimPrefix(path, "./")
+	return path
+}
+
+func validateRepoRelativePath(path string) error {
+	path = normalizeRepoRelativePath(path)
+	if path == "" {
+		return errors.New("must not be empty")
+	}
+	if strings.HasPrefix(path, "/") {
+		return errors.New("must be repo-relative, not absolute")
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(path))
+	if cleaned == "." || cleaned == "" {
+		return errors.New("must not resolve to current directory")
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return errors.New("must stay inside the repo")
+	}
+	return nil
+}
+
+func joinChangedArtifact(kind, path string) string {
+	return strings.TrimSpace(kind) + ":" + normalizeRepoRelativePath(path)
+}
+
+func splitChangedArtifact(value string) (string, string, error) {
+	kind, path, ok := strings.Cut(strings.TrimSpace(value), ":")
+	if !ok {
+		return "", "", errors.New("changed_artifact must use <kind>:<path> format")
+	}
+	kind = strings.TrimSpace(kind)
+	path = normalizeRepoRelativePath(path)
+	if kind == "" {
+		return "", "", errors.New("changed_artifact kind is required")
+	}
+	if path == "" {
+		return "", "", errors.New("changed_artifact path is required")
+	}
+	return kind, path, nil
+}
+
 func renderLessonMarkdown(reflection ReflectionNote) string {
 	// Markdown lesson 不是结构化记录的替代品，而是给人类维护者阅读、引用和二次编辑的视图层。
 	// JSON 保证机器稳定消费；Markdown 保证经验能进入 wiki 工作流。
@@ -1008,4 +1257,22 @@ func renderLessonMarkdown(reflection ReflectionNote) string {
 
 %s
 `, reflection.ReflectionID, reflection.ReflectionID, reflection.TaskID, reflection.FailureMode, reflection.Scope, reflection.CreatedAt.Format(time.RFC3339), reflection.Evidence, reflection.Lesson, reflection.RecommendedFix)
+}
+
+func renderPolicyCandidateMarkdown(candidate PolicyCandidate) string {
+	return fmt.Sprintf(`# Policy Candidate: %s
+
+- Candidate ID: %s
+- Changed Artifact: %s
+- Gate Status: %s
+- Created At: %s
+
+## Expected Gain
+
+%s
+
+## Sandbox Result
+
+%s
+`, candidate.CandidateID, candidate.CandidateID, candidate.ChangedArtifact, candidate.GateStatus, candidate.CreatedAt.Format(time.RFC3339), candidate.ExpectedGain, candidate.SandboxResult)
 }

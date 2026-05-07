@@ -45,6 +45,9 @@ func TestRunCLICreatesTaskAttemptAndValidatesWorkspace(t *testing.T) {
 	if err := run([]string{"reflection", "append", "--task", taskID, "--failure-mode", "thin-coverage", "--evidence", "judge needed extra checks", "--lesson", "capture lessons next to validation", "--recommended-fix", "record both machine and human views", "--scope", "runtime"}); err != nil {
 		t.Fatalf("run reflection append: %v", err)
 	}
+	if err := run([]string{"policy", "append", "--artifact", "skill", "--path", ".harness/skills/candidate/retry-loop.md", "--expected-gain", "reduce repeated retries", "--sandbox-result", "review-only candidate record"}); err != nil {
+		t.Fatalf("run policy append: %v", err)
+	}
 	if err := run([]string{"validate"}); err != nil {
 		t.Fatalf("run validate: %v", err)
 	}

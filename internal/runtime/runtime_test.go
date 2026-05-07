@@ -44,6 +44,14 @@ func TestInitWorkspaceCreatesRequiredDirectoriesAndManifest(t *testing.T) {
 	if len(data) != 0 {
 		t.Fatalf("new tasks manifest should be empty, got %q", string(data))
 	}
+
+	policies, err := os.ReadFile(filepath.Join(root, PoliciesManifestPath))
+	if err != nil {
+		t.Fatalf("policies manifest missing: %v", err)
+	}
+	if len(policies) != 0 {
+		t.Fatalf("new policies manifest should be empty, got %q", string(policies))
+	}
 }
 
 func TestCreateTaskAppendsTaskSpec(t *testing.T) {
@@ -244,6 +252,44 @@ func TestAppendReflectionWritesJSONAndMarkdownLesson(t *testing.T) {
 	}
 }
 
+func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+
+	candidate, err := rt.AppendPolicyCandidate(AppendPolicyCandidateOptions{
+		ArtifactKind:  "skill",
+		ArtifactPath:  ".harness/skills/candidate/retry-loop.md",
+		ExpectedGain:  "reduce repeated manual retry prompting",
+		SandboxResult: "local dry run shows fewer repeated fixes",
+		GateStatus:    "candidate",
+	})
+	if err != nil {
+		t.Fatalf("AppendPolicyCandidate() error = %v", err)
+	}
+
+	records := readJSONLLines[PolicyCandidate](t, filepath.Join(root, PoliciesManifestPath))
+	if len(records) != 1 {
+		t.Fatalf("policy records = %d", len(records))
+	}
+	if records[0].CandidateID != candidate.CandidateID || records[0].DetailPath == "" {
+		t.Fatalf("unexpected policy record: %#v", records[0])
+	}
+
+	detailPath := filepath.Join(root, filepath.FromSlash(candidate.DetailPath))
+	data, err := os.ReadFile(detailPath)
+	if err != nil {
+		t.Fatalf("detail page missing: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{candidate.CandidateID, candidate.ChangedArtifact, candidate.ExpectedGain} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("detail page missing %q:\n%s", want, content)
+		}
+	}
+}
+
 func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -336,6 +382,38 @@ func TestValidateRejectsDanglingJudgmentAndIncompleteReflection(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsIncompletePolicyCandidate(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Join([]string{
+		`{"candidate_id":"policy-1","changed_artifact":"skill:.harness/skills/candidate/retry-loop.md","expected_gain":"reduce retries","sandbox_result":"baseline pending","gate_status":"candidate","created_at":"2026-05-07T10:11:12Z"}`,
+		`{"candidate_id":"policy-2","changed_artifact":"skill:../outside.md","expected_gain":"","sandbox_result":"no baseline","gate_status":"pending","detail_path":".harness/archive/policies/policy-2.md","created_at":"2026-05-07T10:11:12Z"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(root, PoliciesManifestPath), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+
+	joined := strings.Join(report.Errors, "\n")
+	for _, want := range []string{
+		"missing required field(s): detail_path",
+		"expected_gain is required",
+		`changed_artifact path "../outside.md": must stay inside the repo`,
+		"gate_status must be one of candidate, promoted, rejected, rolled_back",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("validation errors missing %q:\n%s", want, joined)
+		}
+	}
+}
+
 func TestValidateRejectsMissingRequiredJSONFields(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -409,6 +487,15 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 		Lesson:         "capture lessons as part of validation",
 		RecommendedFix: "write both JSON and markdown records",
 		Scope:          "local harness runtime",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.AppendPolicyCandidate(AppendPolicyCandidateOptions{
+		ArtifactKind:  "workflow",
+		ArtifactPath:  ".harness/wiki/runbooks/local-harness-cli.md",
+		ExpectedGain:  "make candidate workflow reviewable before promotion",
+		SandboxResult: "record-only slice validates and diff remains readable",
+		GateStatus:    "candidate",
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,9 @@
 | `constraints` | 硬约束、非目标、审批要求。 |
 | `workdir` | 执行工作目录。 |
 | `backend_role` | 期望执行角色或后端路由。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 持久化位置：`.harness/state/manifests/tasks.jsonl`，一行一个 JSON 对象。该 manifest 采用 append-only 方式，便于 Git 审计。
 
 ## AttemptRecord
 
@@ -22,12 +25,16 @@
 |---|---|
 | `attempt_id` | 单次尝试标识。 |
 | `task_id` | 对应任务。 |
+| `status` | 尝试状态：`succeeded`、`failed`、`blocked`、`running`。 |
 | `inputs` | 输入材料摘要和引用。 |
 | `outputs` | 输出摘要和产物路径。 |
 | `files_changed` | 变更文件列表。 |
 | `tests` | 检查、测试或人工验收结果。 |
 | `cost` | token、费用或资源消耗。 |
 | `latency` | 端到端耗时。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 持久化位置：`.harness/raw/runs/<task-id>/<attempt-id>.json`。Attempt 文件创建后视为不可变记录；同一任务可以追加多个 attempt 文件。
 
 ## JudgmentRecord
 
@@ -78,4 +85,3 @@ judge 输出和 meta-judge 输入。
 | `expected_gain` | 预期收益。 |
 | `sandbox_result` | 沙盒评测结果。 |
 | `gate_status` | candidate、rejected、promoted、rolled_back 等状态。 |
-

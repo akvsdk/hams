@@ -30,3 +30,28 @@ If you're using Codex or another agent-capable tool, additional project-scoped h
 Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
 
 <!-- TRELLIS:END -->
+
+# Harness Project Instructions
+
+These instructions are project-specific and intentionally live outside the Trellis-managed block above.
+
+## Runtime Stack
+
+- Implement the Harness runtime in Go.
+- Prefer the Go standard library for the first MVP slice unless a dependency removes substantial complexity.
+- The Harness runtime must remain independent from Trellis runtime internals: do not import or shell out to `.trellis/scripts` from production Harness code.
+- Trellis remains the development workflow for this repository only; `.harness/` is the Harness runtime workspace.
+
+## Go Code Style
+
+- Optimize for readability and learnability before clever abstractions.
+- Use small packages with clear ownership; avoid introducing a framework before the CLI and file protocol need it.
+- Keep file writes deterministic and reviewable. Prefer explicit JSON/JSONL structs over ad hoc maps for stable records.
+- Return errors with useful context. Avoid panics in normal CLI/runtime paths.
+- Tests should use temporary directories and must not mutate the real `.harness/` workspace unless a command is explicitly intended to do so.
+
+## Chinese Comments
+
+- Write helpful Chinese comments for non-obvious Go concepts, Harness invariants, file layout decisions, validation rules, and error-handling trade-offs.
+- Public Go types and functions that define runtime contracts should have doc comments.
+- Avoid comments that only restate obvious code, such as assigning one field to another. Comments should explain why the code exists, what boundary it protects, or what future reader should not accidentally break.

@@ -114,3 +114,42 @@ Added the judgment/reflection runtime slice, validation coverage, and task/spec 
 ### Next Steps
 
 - None - task complete
+
+
+## Session 4: 05-07-05-07-harness-policy-candidate
+
+**Date**: 2026-05-07
+**Task**: 05-07-05-07-harness-policy-candidate
+**Branch**: `main`
+
+### Summary
+
+Added the local PolicyCandidate runtime slice with append, dual-write, validation, tests, and docs.
+
+### Main Changes
+
+- 实现 `harness policy append`，支持将 PolicyCandidate 以 JSONL 追加到 `.harness/state/manifests/policies.jsonl`。
+- 为每个 candidate 双写 Markdown 详情页到 `.harness/archive/policies/<candidate-id>.md`，便于 Git 审阅和人工维护。
+- 扩展 `validate`，校验 policy manifest、`changed_artifact` 格式、`gate_status` 合法性以及详情页存在性。
+- 补充 CLI smoke test、runtime 单测，并更新核心契约、runbook 与 backend spec。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `713b00a` | (see git log) |
+| `03b6613` | (see git log) |
+| `c0ac4a8` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

@@ -26,11 +26,14 @@ const (
 	ReflectionsManifestPath = ".harness/state/manifests/reflections.jsonl"
 	// PoliciesManifestPath 保存策略候选的结构化记录，供后续 gate/leaderboard 自动化消费。
 	PoliciesManifestPath = ".harness/state/manifests/policies.jsonl"
+	// PolicyReviewsManifestPath 保存策略评审快照，冻结后续 gate 可消费的输入。
+	PolicyReviewsManifestPath = ".harness/state/manifests/policy_reviews.jsonl"
 
-	attemptsRoot     = ".harness/raw/runs"
-	judgmentsDirName = "judgments"
-	lessonsRoot      = ".harness/wiki/lessons"
-	policiesRoot     = ".harness/archive/policies"
+	attemptsRoot      = ".harness/raw/runs"
+	judgmentsDirName  = "judgments"
+	lessonsRoot       = ".harness/wiki/lessons"
+	policiesRoot      = ".harness/archive/policies"
+	policyReviewsRoot = ".harness/archive/policies/reviews"
 )
 
 const (
@@ -51,6 +54,7 @@ var RequiredDirectories = []string{
 	".harness",
 	".harness/archive",
 	".harness/archive/policies",
+	".harness/archive/policies/reviews",
 	".harness/archive/rollouts",
 	".harness/raw",
 	".harness/raw/errors",
@@ -158,6 +162,13 @@ type AppendPolicyCandidateOptions struct {
 	EvidenceRefs  []string
 }
 
+// AppendPolicyReviewSnapshotOptions contains user input for freezing a candidate review.
+type AppendPolicyReviewSnapshotOptions struct {
+	CandidateID string
+	Reviewer    string
+	Notes       string
+}
+
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
 type TaskSpec struct {
 	TaskID      string    `json:"task_id"`
@@ -231,6 +242,23 @@ type PolicyCandidate struct {
 type EvidenceRef struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
+}
+
+// PolicyReviewSnapshot freezes the review inputs for one PolicyCandidate.
+// 快照复制 candidate 字段，而不是只保存 candidate_id，是为了让 gate
+// 后续读取的是当时的评审输入，不会被 live manifest 的后续编辑悄悄改变。
+type PolicyReviewSnapshot struct {
+	SnapshotID      string        `json:"snapshot_id"`
+	CandidateID     string        `json:"candidate_id"`
+	ChangedArtifact string        `json:"changed_artifact"`
+	ExpectedGain    string        `json:"expected_gain"`
+	SandboxResult   string        `json:"sandbox_result"`
+	GateStatus      string        `json:"gate_status"`
+	EvidenceRefs    []EvidenceRef `json:"evidence_refs"`
+	Reviewer        string        `json:"reviewer"`
+	Notes           string        `json:"notes"`
+	SnapshotPath    string        `json:"snapshot_path"`
+	CreatedAt       time.Time     `json:"created_at"`
 }
 
 // RecordRef names an input material used by an attempt.
@@ -310,7 +338,15 @@ func (r *Runtime) InitWorkspace() error {
 	if err != nil {
 		return fmt.Errorf("create policy manifest %s: %w", PoliciesManifestPath, err)
 	}
-	return policies.Close()
+	if err := policies.Close(); err != nil {
+		return err
+	}
+
+	reviews, err := os.OpenFile(r.path(PolicyReviewsManifestPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("create policy review manifest %s: %w", PolicyReviewsManifestPath, err)
+	}
+	return reviews.Close()
 }
 
 // CreateTask appends a TaskSpec to the task manifest and returns the persisted
@@ -558,6 +594,59 @@ func (r *Runtime) AppendPolicyCandidate(opts AppendPolicyCandidateOptions) (Poli
 	return candidate, nil
 }
 
+// AppendPolicyReviewSnapshot freezes the current review input for an existing candidate.
+func (r *Runtime) AppendPolicyReviewSnapshot(opts AppendPolicyReviewSnapshotOptions) (PolicyReviewSnapshot, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return PolicyReviewSnapshot{}, err
+	}
+
+	candidateID := strings.TrimSpace(opts.CandidateID)
+	if candidateID == "" {
+		return PolicyReviewSnapshot{}, errors.New("candidate is required")
+	}
+	candidate, err := r.findPolicyCandidate(candidateID)
+	if err != nil {
+		return PolicyReviewSnapshot{}, err
+	}
+	if errs := r.validateEvidenceTargets(candidate.EvidenceRefs); len(errs) > 0 {
+		return PolicyReviewSnapshot{}, errors.New(strings.Join(errs, "; "))
+	}
+
+	createdAt := r.Now().UTC()
+	snapshot := PolicyReviewSnapshot{
+		SnapshotID:      makeID("policy-review", createdAt, candidate.CandidateID),
+		CandidateID:     candidate.CandidateID,
+		ChangedArtifact: candidate.ChangedArtifact,
+		ExpectedGain:    candidate.ExpectedGain,
+		SandboxResult:   candidate.SandboxResult,
+		GateStatus:      candidate.GateStatus,
+		EvidenceRefs:    append([]EvidenceRef(nil), candidate.EvidenceRefs...),
+		Reviewer:        strings.TrimSpace(opts.Reviewer),
+		Notes:           strings.TrimSpace(opts.Notes),
+		CreatedAt:       createdAt,
+	}
+	if snapshot.Reviewer == "" {
+		snapshot.Reviewer = "manual-review"
+	}
+	snapshot.SnapshotPath = filepath.ToSlash(filepath.Join(policyReviewsRoot, snapshot.SnapshotID+".md"))
+	if err := validatePolicyReviewSnapshot(snapshot); err != nil {
+		return PolicyReviewSnapshot{}, err
+	}
+
+	snapshotPath := r.path(snapshot.SnapshotPath)
+	if fileExists(snapshotPath) {
+		return PolicyReviewSnapshot{}, fmt.Errorf("snapshot page already exists for review %s", snapshot.SnapshotID)
+	}
+	if err := os.WriteFile(snapshotPath, []byte(renderPolicyReviewSnapshotMarkdown(snapshot)), 0o644); err != nil {
+		return PolicyReviewSnapshot{}, fmt.Errorf("write policy review snapshot page: %w", err)
+	}
+	if err := appendJSONLine(r.path(PolicyReviewsManifestPath), snapshot); err != nil {
+		_ = os.Remove(snapshotPath)
+		return PolicyReviewSnapshot{}, err
+	}
+	return snapshot, nil
+}
+
 // Validate checks workspace shape and record consistency. It returns every
 // issue it can find in one pass so the caller can fix files in batches.
 func (r *Runtime) Validate() ValidationReport {
@@ -594,6 +683,7 @@ func (r *Runtime) Validate() ValidationReport {
 	errs = append(errs, r.validateJudgmentFiles(taskIDs)...)
 	errs = append(errs, r.validateReflectionManifest(taskIDs)...)
 	errs = append(errs, r.validatePolicyManifest()...)
+	errs = append(errs, r.validatePolicyReviewManifest()...)
 
 	return ValidationReport{
 		OK:     len(errs) == 0,
@@ -628,6 +718,19 @@ func (r *Runtime) attemptExists(taskID, attemptID string) (bool, error) {
 		return false, fmt.Errorf("read attempt %s for task %s: %w", attemptID, taskID, err)
 	}
 	return true, nil
+}
+
+func (r *Runtime) findPolicyCandidate(candidateID string) (PolicyCandidate, error) {
+	candidates, errs := r.readPolicyCandidates()
+	if len(errs) > 0 {
+		return PolicyCandidate{}, errors.New(strings.Join(errs, "; "))
+	}
+	for _, candidate := range candidates {
+		if candidate.CandidateID == candidateID {
+			return candidate, nil
+		}
+	}
+	return PolicyCandidate{}, fmt.Errorf("unknown policy candidate %s", candidateID)
 }
 
 func (r *Runtime) readTasks() ([]TaskSpec, []string) {
@@ -925,6 +1028,126 @@ func (r *Runtime) validatePolicyManifest() []string {
 	return errs
 }
 
+func (r *Runtime) validatePolicyReviewManifest() []string {
+	path := r.path(PolicyReviewsManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: cannot open: %v", PolicyReviewsManifestPath, err)}
+	}
+	defer file.Close()
+
+	candidates, candidateErrs := r.readPolicyCandidates()
+	var errs []string
+	errs = append(errs, candidateErrs...)
+	candidateByID := map[string]PolicyCandidate{}
+	for _, candidate := range candidates {
+		candidateByID[candidate.CandidateID] = candidate
+	}
+
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if missing := missingJSONFields([]byte(line),
+			"snapshot_id",
+			"candidate_id",
+			"changed_artifact",
+			"expected_gain",
+			"sandbox_result",
+			"gate_status",
+			"evidence_refs",
+			"reviewer",
+			"notes",
+			"snapshot_path",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s line %d: missing required field(s): %s", PolicyReviewsManifestPath, lineNo, strings.Join(missing, ", ")))
+			continue
+		}
+		var snapshot PolicyReviewSnapshot
+		if err := json.Unmarshal([]byte(line), &snapshot); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", PolicyReviewsManifestPath, lineNo, err))
+			continue
+		}
+		if err := validatePolicyReviewSnapshot(snapshot); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", PolicyReviewsManifestPath, lineNo, err))
+		}
+		if seen[snapshot.SnapshotID] {
+			errs = append(errs, fmt.Sprintf("%s line %d: duplicate snapshot_id %s", PolicyReviewsManifestPath, lineNo, snapshot.SnapshotID))
+		}
+		seen[snapshot.SnapshotID] = true
+		candidate, ok := candidateByID[snapshot.CandidateID]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("%s line %d: references unknown policy candidate %s", PolicyReviewsManifestPath, lineNo, snapshot.CandidateID))
+		} else {
+			for _, mismatch := range policySnapshotMismatches(snapshot, candidate) {
+				errs = append(errs, fmt.Sprintf("%s line %d: %s", PolicyReviewsManifestPath, lineNo, mismatch))
+			}
+		}
+		if !strings.HasPrefix(snapshot.SnapshotPath, policyReviewsRoot+"/") {
+			errs = append(errs, fmt.Sprintf("%s line %d: snapshot_path must stay under %s", PolicyReviewsManifestPath, lineNo, policyReviewsRoot))
+			continue
+		}
+		for _, err := range r.validateEvidenceTargets(snapshot.EvidenceRefs) {
+			errs = append(errs, fmt.Sprintf("%s line %d: %s", PolicyReviewsManifestPath, lineNo, err))
+		}
+		if !fileExists(r.path(snapshot.SnapshotPath)) {
+			errs = append(errs, fmt.Sprintf("%s line %d: snapshot page missing at %s", PolicyReviewsManifestPath, lineNo, snapshot.SnapshotPath))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PolicyReviewsManifestPath, err))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
+func (r *Runtime) readPolicyCandidates() ([]PolicyCandidate, []string) {
+	path := r.path(PoliciesManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, []string{fmt.Sprintf("%s: cannot open: %v", PoliciesManifestPath, err)}
+	}
+	defer file.Close()
+
+	var candidates []PolicyCandidate
+	var errs []string
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var candidate PolicyCandidate
+		if err := json.Unmarshal([]byte(line), &candidate); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", PoliciesManifestPath, lineNo, err))
+			continue
+		}
+		if err := validatePolicyCandidate(candidate); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", PoliciesManifestPath, lineNo, err))
+			continue
+		}
+		candidates = append(candidates, candidate)
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PoliciesManifestPath, err))
+	}
+	return candidates, errs
+}
+
 func validateTask(task TaskSpec) error {
 	var errs []string
 	if strings.TrimSpace(task.TaskID) == "" {
@@ -1084,6 +1307,77 @@ func validatePolicyCandidate(candidate PolicyCandidate) error {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func validatePolicyReviewSnapshot(snapshot PolicyReviewSnapshot) error {
+	var errs []string
+	if strings.TrimSpace(snapshot.SnapshotID) == "" {
+		errs = append(errs, "snapshot_id is required")
+	}
+	if strings.TrimSpace(snapshot.CandidateID) == "" {
+		errs = append(errs, "candidate_id is required")
+	}
+	candidateLike := PolicyCandidate{
+		CandidateID:     snapshot.CandidateID,
+		ChangedArtifact: snapshot.ChangedArtifact,
+		ExpectedGain:    snapshot.ExpectedGain,
+		SandboxResult:   snapshot.SandboxResult,
+		GateStatus:      snapshot.GateStatus,
+		EvidenceRefs:    snapshot.EvidenceRefs,
+		DetailPath:      "placeholder",
+		CreatedAt:       snapshot.CreatedAt,
+	}
+	if err := validatePolicyCandidate(candidateLike); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if strings.TrimSpace(snapshot.Reviewer) == "" {
+		errs = append(errs, "reviewer is required")
+	}
+	if strings.TrimSpace(snapshot.Notes) == "" {
+		errs = append(errs, "notes is required")
+	}
+	if strings.TrimSpace(snapshot.SnapshotPath) == "" {
+		errs = append(errs, "snapshot_path is required")
+	}
+	if snapshot.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func policySnapshotMismatches(snapshot PolicyReviewSnapshot, candidate PolicyCandidate) []string {
+	var mismatches []string
+	if snapshot.ChangedArtifact != candidate.ChangedArtifact {
+		mismatches = append(mismatches, "changed_artifact does not match referenced candidate")
+	}
+	if snapshot.ExpectedGain != candidate.ExpectedGain {
+		mismatches = append(mismatches, "expected_gain does not match referenced candidate")
+	}
+	if snapshot.SandboxResult != candidate.SandboxResult {
+		mismatches = append(mismatches, "sandbox_result does not match referenced candidate")
+	}
+	if snapshot.GateStatus != candidate.GateStatus {
+		mismatches = append(mismatches, "gate_status does not match referenced candidate")
+	}
+	if !sameEvidenceRefs(snapshot.EvidenceRefs, candidate.EvidenceRefs) {
+		mismatches = append(mismatches, "evidence_refs do not match referenced candidate")
+	}
+	return mismatches
+}
+
+func sameEvidenceRefs(left, right []EvidenceRef) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func allowedStatuses() []string {
@@ -1454,4 +1748,36 @@ func renderPolicyCandidateMarkdown(candidate PolicyCandidate) string {
 
 %s
 `, candidate.CandidateID, candidate.CandidateID, candidate.ChangedArtifact, candidate.GateStatus, candidate.CreatedAt.Format(time.RFC3339), candidate.ExpectedGain, candidate.SandboxResult, evidenceLines.String())
+}
+
+func renderPolicyReviewSnapshotMarkdown(snapshot PolicyReviewSnapshot) string {
+	var evidenceLines strings.Builder
+	for _, ref := range snapshot.EvidenceRefs {
+		evidenceLines.WriteString(fmt.Sprintf("- %s: %s\n", ref.Kind, ref.Path))
+	}
+	return fmt.Sprintf(`# Policy Review Snapshot: %s
+
+- Snapshot ID: %s
+- Candidate ID: %s
+- Changed Artifact: %s
+- Gate Status: %s
+- Reviewer: %s
+- Created At: %s
+
+## Expected Gain
+
+%s
+
+## Sandbox Result
+
+%s
+
+## Evidence Refs
+
+%s
+
+## Notes
+
+%s
+`, snapshot.SnapshotID, snapshot.SnapshotID, snapshot.CandidateID, snapshot.ChangedArtifact, snapshot.GateStatus, snapshot.Reviewer, snapshot.CreatedAt.Format(time.RFC3339), snapshot.ExpectedGain, snapshot.SandboxResult, evidenceLines.String(), snapshot.Notes)
 }

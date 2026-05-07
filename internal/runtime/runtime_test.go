@@ -333,6 +333,43 @@ func TestAppendPolicyCandidateWritesJSONAndMarkdownDetail(t *testing.T) {
 	}
 }
 
+func TestAppendPolicyReviewSnapshotWritesJSONAndMarkdown(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	candidate := createPolicyCandidateWithEvidence(t, rt)
+
+	snapshot, err := rt.AppendPolicyReviewSnapshot(AppendPolicyReviewSnapshotOptions{
+		CandidateID: candidate.CandidateID,
+		Reviewer:    "reviewer",
+		Notes:       "freeze this candidate for gate input",
+	})
+	if err != nil {
+		t.Fatalf("AppendPolicyReviewSnapshot() error = %v", err)
+	}
+
+	records := readJSONLLines[PolicyReviewSnapshot](t, filepath.Join(root, PolicyReviewsManifestPath))
+	if len(records) != 1 {
+		t.Fatalf("policy review records = %d", len(records))
+	}
+	if records[0].CandidateID != candidate.CandidateID || records[0].ChangedArtifact != candidate.ChangedArtifact {
+		t.Fatalf("unexpected snapshot record: %#v", records[0])
+	}
+	if len(records[0].EvidenceRefs) != len(candidate.EvidenceRefs) {
+		t.Fatalf("snapshot evidence refs = %d", len(records[0].EvidenceRefs))
+	}
+
+	pagePath := filepath.Join(root, filepath.FromSlash(snapshot.SnapshotPath))
+	data, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatalf("snapshot page missing: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{snapshot.SnapshotID, candidate.CandidateID, candidate.ExpectedGain, "freeze this candidate"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("snapshot page missing %q:\n%s", want, content)
+		}
+	}
+}
+
 func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -451,6 +488,37 @@ func TestValidateRejectsIncompletePolicyCandidate(t *testing.T) {
 		`changed_artifact path "../outside.md": must stay inside the repo`,
 		`evidence_refs[0]: path "../outside.json": must stay inside the repo`,
 		"gate_status must be one of candidate, promoted, rejected, rolled_back",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("validation errors missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestValidateRejectsInvalidPolicyReviewSnapshot(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	candidate := createPolicyCandidateWithEvidence(t, rt)
+
+	lines := strings.Join([]string{
+		`{"snapshot_id":"snapshot-1","candidate_id":"missing-candidate","changed_artifact":"skill:.harness/skills/candidate/retry-loop.md","expected_gain":"reduce retries","sandbox_result":"baseline pending","gate_status":"candidate","evidence_refs":[{"kind":"doc","path":".harness/wiki/runbooks/local-harness-cli.md"}],"reviewer":"reviewer","notes":"manual review","snapshot_path":".harness/archive/policies/reviews/snapshot-1.md","created_at":"2026-05-07T10:11:12Z"}`,
+		`{"snapshot_id":"snapshot-2","candidate_id":"` + candidate.CandidateID + `","changed_artifact":"skill:.harness/skills/candidate/other.md","expected_gain":"wrong gain","sandbox_result":"` + candidate.SandboxResult + `","gate_status":"candidate","evidence_refs":[{"kind":"attempt","path":".harness/raw/runs/missing/attempt.json"}],"reviewer":"reviewer","notes":"manual review","snapshot_path":".harness/archive/policies/reviews/snapshot-2.md","created_at":"2026-05-07T10:11:12Z"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(root, PolicyReviewsManifestPath), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+
+	joined := strings.Join(report.Errors, "\n")
+	for _, want := range []string{
+		"references unknown policy candidate missing-candidate",
+		"changed_artifact does not match referenced candidate",
+		"expected_gain does not match referenced candidate",
+		"evidence_refs do not match referenced candidate",
+		"snapshot page missing at .harness/archive/policies/reviews/snapshot-2.md",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("validation errors missing %q:\n%s", want, joined)
@@ -602,4 +670,66 @@ func readAttempts(t *testing.T, root, taskID string) []AttemptRecord {
 		out = append(out, attempt)
 	}
 	return out
+}
+
+func createPolicyCandidateWithEvidence(t *testing.T, rt *Runtime) PolicyCandidate {
+	t.Helper()
+
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	task, err := rt.CreateTask(CreateTaskOptions{
+		Goal:    "Create policy review inputs",
+		Workdir: "/tmp/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := rt.AppendAttempt(AppendAttemptOptions{
+		TaskID:  task.TaskID,
+		Summary: "candidate baseline attempt",
+		Status:  AttemptSucceeded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	judgment, err := rt.AppendJudgment(AppendJudgmentOptions{
+		TaskID:     task.TaskID,
+		AttemptID:  attempt.AttemptID,
+		RubricID:   "rubric-v1",
+		Score:      "pass",
+		Rationale:  "baseline is stable",
+		Confidence: "high",
+		JudgeRole:  "judge",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reflection, err := rt.AppendReflection(AppendReflectionOptions{
+		TaskID:         task.TaskID,
+		FailureMode:    "manual-loop",
+		Evidence:       "review still required hand inspection",
+		Lesson:         "attach evidence links to candidate records",
+		RecommendedFix: "store explicit refs to attempt and judgment artifacts",
+		Scope:          "policy review",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := rt.AppendPolicyCandidate(AppendPolicyCandidateOptions{
+		ArtifactKind:  "skill",
+		ArtifactPath:  ".harness/skills/candidate/retry-loop.md",
+		ExpectedGain:  "reduce repeated manual retry prompting",
+		SandboxResult: "local dry run shows fewer repeated fixes",
+		GateStatus:    "candidate",
+		EvidenceRefs: []string{
+			"attempt:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, attempt.AttemptID+".json")),
+			"judgment:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, judgmentsDirName, judgment.JudgmentID+".json")),
+			"lesson:" + reflection.LessonPath,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return candidate
 }

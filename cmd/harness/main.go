@@ -190,10 +190,20 @@ func runReflection(rt *runtime.Runtime, args []string) error {
 }
 
 func runPolicy(rt *runtime.Runtime, args []string) error {
-	if len(args) == 0 || args[0] != "append" {
-		return fmt.Errorf("usage: harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
+	if len(args) == 0 {
+		return fmt.Errorf("usage: harness policy <append|review>")
 	}
+	switch args[0] {
+	case "append":
+		return runPolicyAppend(rt, args[1:])
+	case "review":
+		return runPolicyReview(rt, args[1:])
+	default:
+		return fmt.Errorf("usage: harness policy <append|review>")
+	}
+}
 
+func runPolicyAppend(rt *runtime.Runtime, args []string) error {
 	// policy append 只负责把候选策略记录成稳定工件，
 	// 不在这一版里偷偷做 gate、promotion 或 rollout 自动化。
 	flags := flag.NewFlagSet("policy append", flag.ContinueOnError)
@@ -205,7 +215,7 @@ func runPolicy(rt *runtime.Runtime, args []string) error {
 	status := flags.String("status", "candidate", "candidate gate status")
 	var evidenceRefs multiValueFlag
 	flags.Var(&evidenceRefs, "evidence-ref", "evidence ref in <kind>:<repo-relative-path> form; repeatable")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
@@ -224,6 +234,28 @@ func runPolicy(rt *runtime.Runtime, args []string) error {
 	return nil
 }
 
+func runPolicyReview(rt *runtime.Runtime, args []string) error {
+	flags := flag.NewFlagSet("policy review", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	candidateID := flags.String("candidate", "", "policy candidate id")
+	reviewer := flags.String("reviewer", "", "reviewer role or name")
+	notes := flags.String("notes", "", "review notes")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	snapshot, err := rt.AppendPolicyReviewSnapshot(runtime.AppendPolicyReviewSnapshotOptions{
+		CandidateID: *candidateID,
+		Reviewer:    *reviewer,
+		Notes:       *notes,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, snapshot.SnapshotID)
+	return nil
+}
+
 func usage() error {
 	printUsage(os.Stderr)
 	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|policy|validate>")
@@ -239,5 +271,6 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>")
 	fmt.Fprintln(out, "  reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
 	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
+	fmt.Fprintln(out, "  policy review --candidate <candidate-id> [--reviewer <role-or-name>] [--notes <text>]")
 	fmt.Fprintln(out, "  validate")
 }

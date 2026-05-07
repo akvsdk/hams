@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Use the runtime validation matrix and required test list as the quality gate for this slice."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "The change crosses CLI, runtime structs, persistence, validation, tests, and docs; data-flow contracts must stay consistent."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Policy decision should follow existing policy candidate/review patterns instead of introducing a parallel protocol."}

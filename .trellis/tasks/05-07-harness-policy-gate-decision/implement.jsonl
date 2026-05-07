@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Defines Go runtime package boundaries and forbids coupling Harness production code to Trellis internals."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Defines local Go Harness CLI contracts, persistence paths, validation matrix, and required tests for runtime record changes."}
+{"file": ".harness/wiki/contracts/core-records.md", "reason": "Source contract document for persisted Harness records that must stay aligned with Go structs and JSON field names."}
+{"file": ".harness/wiki/runbooks/local-harness-cli.md", "reason": "User-facing CLI workflow doc that must describe new policy decision commands and boundaries."}

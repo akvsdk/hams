@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Review must verify CLI signature, runtime validation, and tests for the new snapshot record."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Review must confirm runtime structs and docs agree on PolicyReviewSnapshot fields."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"Review must verify the documented local workflow matches the implemented CLI."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Review must ensure snapshot persistence stays local and audit-friendly."}

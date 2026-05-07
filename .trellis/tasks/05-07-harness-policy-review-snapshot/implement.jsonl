@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Defines current Go Harness CLI/runtime contracts, validation behavior, and testing requirements that this slice extends."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Source of truth for record contracts; this slice adds PolicyReviewSnapshot."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"User-facing CLI workflow must document policy review snapshot usage."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Keeps scope limited to review input artifacts, not gate or leaderboard automation."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Reinforces repo-local file authority and auditability boundaries."}

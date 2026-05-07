@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Review must verify command signatures, runtime boundaries, validation errors, and test coverage for the new policy candidate slice."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Review must confirm the implemented PolicyCandidate shape and persistence contract stay aligned with documented fields."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Review must enforce scope discipline and reject accidental expansion into gates, leaderboards, or orchestrator logic."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Review must keep `.harness/` as the runtime authority and prevent promotion logic from bypassing the candidate/archive boundary."}

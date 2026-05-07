@@ -96,6 +96,34 @@ go run ./cmd/harness reflection append \
 
 JSON 记录给后续自动化消费，Markdown lesson 页给人类直接阅读、引用和维护。
 
+## Append PolicyCandidate
+
+```bash
+go run ./cmd/harness policy append \
+  --artifact "skill" \
+  --path ".harness/skills/candidate/retry-loop.md" \
+  --expected-gain "减少重复 retry 提示和人工判断" \
+  --sandbox-result "本地评审表明 slow-loop 候选已可审计" \
+  --status candidate
+```
+
+该命令会双写两个工件：
+
+```text
+.harness/state/manifests/policies.jsonl
+.harness/archive/policies/<candidate-id>.md
+```
+
+其中 `changed_artifact` 使用 `<kind>:<repo-relative-path>` 形式保存，当前允许的 kind 为：
+
+- `prompt`
+- `skill`
+- `workflow`
+- `routing`
+- `schema`
+
+这个 slice 只负责记录候选策略，不负责 promotion、rollback、leaderboard 或真实 sandbox gate 自动化。
+
 ## Validate
 
 ```bash
@@ -110,10 +138,12 @@ go run ./cmd/harness validate
 - attempt 是否引用已有 task。
 - `JudgmentRecord` JSON 是否完整，且是否引用已有 task/attempt。
 - `ReflectionNote` manifest 是否完整，且是否存在配套 Markdown lesson 页。
+- `PolicyCandidate` manifest 是否完整，`gate_status` / `changed_artifact` 是否合法，且是否存在配套 Markdown detail 页。
 
 ## Boundary
 
 - CLI 只管理 `.harness/` runtime workspace。
 - CLI 不依赖 `.trellis/scripts`，不读写 `.trellis/tasks` 或 `.trellis/workspace`。
 - CLI 当前只负责记录 judgment/reflection 工件，不负责真正执行 judge 或 Reflexion 推理。
+- CLI 当前只负责记录 policy candidate 工件，不负责真正执行 promotion gate、rollback 或 leaderboard 计算。
 - `codeagent-wrapper`、自动 judge 执行、SQLite FTS/BM25 都是后续阶段，不属于第一版 CLI。

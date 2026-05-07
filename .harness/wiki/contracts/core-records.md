@@ -95,7 +95,14 @@ MVP 采用双写：
 | 字段 | 含义 |
 |---|---|
 | `candidate_id` | 候选标识。 |
-| `changed_artifact` | 变更的 prompt、skill、workflow、routing 或 schema。 |
+| `changed_artifact` | 变更对象，使用 `<kind>:<repo-relative-path>` 形式，例如 `skill:.harness/skills/candidate/retry-loop.md`。 |
 | `expected_gain` | 预期收益。 |
 | `sandbox_result` | 沙盒评测结果。 |
 | `gate_status` | candidate、rejected、promoted、rolled_back 等状态。 |
+| `detail_path` | 对应 Markdown 详情页路径。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 采用双写：
+
+- 结构化记录追加到 `.harness/state/manifests/policies.jsonl`
+- 可读详情页写入 `.harness/archive/policies/<candidate-id>.md`

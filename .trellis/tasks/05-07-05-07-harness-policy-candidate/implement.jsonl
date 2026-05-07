@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Defines the required Go Harness CLI commands, runtime entrypoints, file contracts, validation matrix, and test expectations for runtime slices."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Source of truth for TaskSpec, AttemptRecord, JudgmentRecord, ReflectionNote, and PolicyCandidate field contracts."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Constrains current scope so the implementation adds only the next local artifact slice, not full Iteration 2 automation."}
+{"file":".harness/archive/index.md","reason":"Explains why archive/policies exists and what kinds of slow-loop artifacts belong there."}
+{"file":".harness/archive/policies/index.md","reason":"Defines the policy archive as the reviewable home for PolicyCandidate records."}
+{"file":".harness/skills/index.md","reason":"Documents candidate vs stable artifact separation, which shapes the candidate record semantics."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Captures the local-first boundary and the rule that candidate artifacts must not auto-overwrite stable assets."}

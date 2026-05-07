@@ -301,3 +301,36 @@ Added the final target Harness runtime workflow Mermaid diagram to AGENTS.md out
 ### Next Steps
 
 - None - task complete
+
+
+## Session 9: Document target Harness memory system
+
+**Date**: 2026-05-07
+**Task**: Document target Harness memory system
+**Branch**: `main`
+
+### Summary
+
+Added the target Harness memory system diagram and source-of-truth boundaries to AGENTS.md.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b41ef83` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

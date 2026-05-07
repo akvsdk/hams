@@ -48,7 +48,7 @@ internal/
 
 - Use `cmd/<binary-name>/` for executable entrypoints.
 - Use `internal/<domain>/` for non-public runtime packages.
-- Keep persisted record type names aligned with `.harness/wiki/contracts/core-records.md`, e.g. `TaskSpec` and `AttemptRecord`.
+- Keep persisted record type names aligned with `.harness/wiki/contracts/core-records.md`, e.g. `TaskSpec`, `AttemptRecord`, `JudgmentRecord`, and `ReflectionNote`.
 - Keep JSON field names snake_case to match `.harness/` contracts.
 
 ---

@@ -54,6 +54,48 @@ go run ./cmd/harness attempt append \
 
 Attempt 文件视为不可变记录；同一个 task 可以追加多次 attempt。
 
+## Append JudgmentRecord
+
+```bash
+go run ./cmd/harness judge append \
+  --task "<task-id>" \
+  --attempt "<attempt-id>" \
+  --rubric "rubric-v1" \
+  --score "pass" \
+  --rationale "tests and review passed" \
+  --confidence "high" \
+  --judge-role "judge"
+```
+
+记录会写入：
+
+```text
+.harness/raw/runs/<task-id>/judgments/<judgment-id>.json
+```
+
+当前 MVP 只支持对 attempt 产物打分，因此 `object_id` 会固定对齐 `attempt_id`，便于 `harness validate` 做稳定引用校验。
+
+## Append ReflectionNote
+
+```bash
+go run ./cmd/harness reflection append \
+  --task "<task-id>" \
+  --failure-mode "missing-validation" \
+  --evidence "judge found a dangling reference" \
+  --lesson "keep reference checks near append paths" \
+  --recommended-fix "validate linked records before writing derived artifacts" \
+  --scope "runtime validation changes"
+```
+
+该命令会双写两个工件：
+
+```text
+.harness/state/manifests/reflections.jsonl
+.harness/wiki/lessons/<reflection-id>.md
+```
+
+JSON 记录给后续自动化消费，Markdown lesson 页给人类直接阅读、引用和维护。
+
 ## Validate
 
 ```bash
@@ -66,9 +108,12 @@ go run ./cmd/harness validate
 - `TaskSpec` manifest 是否可解析且字段完整。
 - `AttemptRecord` JSON 是否可解析且字段完整。
 - attempt 是否引用已有 task。
+- `JudgmentRecord` JSON 是否完整，且是否引用已有 task/attempt。
+- `ReflectionNote` manifest 是否完整，且是否存在配套 Markdown lesson 页。
 
 ## Boundary
 
 - CLI 只管理 `.harness/` runtime workspace。
 - CLI 不依赖 `.trellis/scripts`，不读写 `.trellis/tasks` 或 `.trellis/workspace`。
-- `codeagent-wrapper`、judge、Reflexion、SQLite FTS/BM25 都是后续阶段，不属于第一版 CLI。
+- CLI 当前只负责记录 judgment/reflection 工件，不负责真正执行 judge 或 Reflexion 推理。
+- `codeagent-wrapper`、自动 judge 执行、SQLite FTS/BM25 都是后续阶段，不属于第一版 CLI。

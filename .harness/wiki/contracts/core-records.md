@@ -42,12 +42,18 @@ judge 输出和 meta-judge 输入。
 
 | 字段 | 含义 |
 |---|---|
+| `judgment_id` | judgment 记录自身标识。 |
+| `task_id` | judgment 所属任务。 |
+| `attempt_id` | 被评估 attempt。 |
 | `object_id` | 被评估对象。 |
 | `rubric_id` | 使用的评分标准版本。 |
 | `score` | 分数或等级。 |
 | `rationale` | 简明依据。 |
 | `confidence` | judge 自评置信度。 |
 | `judge_role` | 使用的 judge 角色或后端。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 持久化位置：`.harness/raw/runs/<task-id>/judgments/<judgment-id>.json`。当前切片把 `object_id` 约束为 `attempt_id`，这样 validate 可以稳定检查 task/attempt/judgment 三者引用关系。
 
 ## ReflectionNote
 
@@ -55,12 +61,20 @@ judge 输出和 meta-judge 输入。
 
 | 字段 | 含义 |
 |---|---|
+| `reflection_id` | reflection 记录自身标识。 |
 | `task_id` | 来源任务。 |
 | `failure_mode` | 失败类型。 |
 | `evidence` | 支撑证据。 |
 | `lesson` | 可复用经验。 |
 | `recommended_fix` | 建议修复动作。 |
 | `scope` | 适用范围和边界。 |
+| `lesson_path` | 配套 Markdown lesson 页路径。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+MVP 采用双写：
+
+- 结构化记录追加到 `.harness/state/manifests/reflections.jsonl`
+- 可读 lesson 页写入 `.harness/wiki/lessons/<reflection-id>.md`
 
 ## MemoryDelta
 

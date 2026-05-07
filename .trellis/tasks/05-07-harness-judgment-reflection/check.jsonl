@@ -1,0 +1,8 @@
+{"file":"AGENTS.md","reason":"Project-level Go runtime, repo-local .harness boundary, and Chinese comment conventions."}
+{"file":"deep-research-report.md","reason":"Architecture source for validating evaluator/reflection scope and exclusions."}
+{"file":".harness/index.md","reason":"Repo-local runtime ownership and Trellis boundary check."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Validate JudgmentRecord and ReflectionNote contract alignment."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"Check CLI docs remain accurate after adding judgment/reflection commands."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Ensure this slice stays within MVP scope."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Validate package/file placement for Go runtime additions."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Validate runtime command, validation, and test quality expectations."}

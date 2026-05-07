@@ -100,6 +100,48 @@ Task -> Attempt -> Judgment -> Reflection -> PolicyCandidate -> ReviewSnapshot -
 
 Promotion is a future explicit execution step; earlier records are audit artifacts and should not secretly mutate stable policy state.
 
+## Memory System Design
+
+Harness memory is local-first and file-first. Markdown, JSON/JSONL, and Git history are the source of truth; SQLite FTS/BM25, vector indexes, or graph indexes may be added later only as derived caches.
+
+```mermaid
+flowchart TD
+    A["原始执行证据<br/>Attempt / Judgment / logs / refs"] --> B[".harness/raw<br/>append-only evidence"]
+    B --> C["ReflectionNote<br/>失败模式、证据、lesson、scope"]
+    C --> D[".harness/wiki/lessons<br/>可迁移经验"]
+
+    B --> E["EvidenceRef<br/>repo-relative provenance"]
+    D --> E
+    E --> F["PolicyCandidate<br/>候选 prompt / skill / workflow / routing / schema"]
+    F --> G[".harness/archive/policies<br/>candidate + reviews + decisions"]
+
+    G --> H{"PolicyGateDecision"}
+    H -->|"promote"| I[".harness/skills/stable<br/>稳定策略记忆"]
+    H -->|"reject / no_op"| J["保留 archive<br/>不污染 stable"]
+
+    D --> K["MemoryDelta<br/>记录 wiki/schema 变更来源和 hash"]
+    I --> K
+    K --> L[".harness/wiki<br/>人工可读长期记忆"]
+    K --> M[".harness/schema<br/>机器可读协议和校验规则"]
+
+    L --> N[".harness/wiki/index.md<br/>人工导航入口"]
+    M --> O[".harness/state/manifests<br/>结构化 manifest"]
+
+    N --> P["Derived indexes<br/>grep / SQLite FTS / vector / graph"]
+    O --> P
+    P --> Q["memory context<br/>注入下一次 task / attempt"]
+    Q --> A
+```
+
+Memory boundaries:
+
+- `.harness/raw` is append-only evidence and should not be rewritten as memory improves.
+- `.harness/wiki` is curated human-readable long-term memory with source references.
+- `.harness/schema` is machine-readable protocol memory for validation and adapters.
+- `.harness/state/manifests` stores structured indexes over records, not hidden business logic.
+- `.harness/archive/policies` stores candidate/review/decision history; only explicit promotion may write stable policy memory.
+- Derived indexes must be rebuildable from local files and must never become the only source of truth.
+
 ## Go Code Style
 
 - Optimize for readability and learnability before clever abstractions.

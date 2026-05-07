@@ -1,0 +1,2 @@
+{"file": ".harness/wiki/decisions/local-first-memory.md", "reason": "Check that the AGENTS.md memory design preserves local files as source of truth and indexes as derived caches."}
+{"file": ".harness/wiki/contracts/core-records.md", "reason": "Check that named records match existing contract terminology."}

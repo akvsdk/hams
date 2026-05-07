@@ -1,0 +1,3 @@
+{"file": ".harness/wiki/decisions/local-first-memory.md", "reason": "Defines the local-first memory source-of-truth model to represent in AGENTS.md."}
+{"file": ".harness/wiki/contracts/core-records.md", "reason": "Defines memory-related records such as ReflectionNote, MemoryDelta, and policy governance records."}
+{"file": ".harness/wiki/contracts/codeagent-wrapper-adapter.md", "reason": "Defines memory context as wrapper input and clarifies Harness vs executor responsibilities."}

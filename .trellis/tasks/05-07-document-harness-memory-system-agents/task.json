@@ -1,0 +1,28 @@
+{
+  "id": "document-harness-memory-system-agents",
+  "name": "document-harness-memory-system-agents",
+  "title": "Document harness memory system in AGENTS",
+  "description": "",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "j1ang",
+  "assignee": "j1ang",
+  "createdAt": "2026-05-07",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "AGENTS.md"
+  ],
+  "notes": "Added the target Harness memory system design to AGENTS.md, including local-first source-of-truth boundaries and derived index rules.",
+  "meta": {}
+}

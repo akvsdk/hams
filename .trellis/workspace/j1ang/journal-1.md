@@ -39,3 +39,39 @@ Reframed README completion into a deep-research-driven Agent Harness PRD, create
 ### Next Steps
 
 - None - task complete
+
+
+## Session 2: Build first Go Harness runtime slice
+
+**Date**: 2026-05-07
+**Task**: Build first Go Harness runtime slice
+**Branch**: `main`
+
+### Summary
+
+Implemented the first repo-local Go Harness runtime CLI, including task and attempt records, workspace validation, runtime tests, local CLI runbook, project instructions, and backend spec updates for the .harness file protocol.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f6ffa78` | (see git log) |
+| `0562e78` | (see git log) |
+| `eb4b736` | (see git log) |
+| `db706b8` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

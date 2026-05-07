@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Confirms Harness runtime and Trellis development workflow boundaries for project docs."}
+{"file": ".harness/wiki/runbooks/trellis-development-flow.md", "reason": "Documents that Trellis is development-only and should not be represented as part of runtime workflow."}

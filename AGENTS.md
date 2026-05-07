@@ -42,6 +42,64 @@ These instructions are project-specific and intentionally live outside the Trell
 - The Harness runtime must remain independent from Trellis runtime internals: do not import or shell out to `.trellis/scripts` from production Harness code.
 - Trellis remains the development workflow for this repository only; `.harness/` is the Harness runtime workspace.
 
+## Target Harness Workflow
+
+Trellis is only the development harness for building this repository. The future Harness runtime workflow is local to each project `.harness/` workspace and should follow this record-first loop:
+
+```mermaid
+flowchart TD
+    A["用户/AI 发起开发目标"] --> B["harness task create<br/>生成 TaskSpec"]
+
+    B --> C["执行一次开发尝试<br/>Codex / Claude / 其他 backend"]
+    C --> D["harness attempt append<br/>记录 AttemptRecord"]
+
+    D --> E["harness judge append<br/>记录 JudgmentRecord"]
+    E --> F{"结果是否满意？"}
+
+    F -->|"否"| G["harness reflection append<br/>记录 ReflectionNote + lesson"]
+    G --> H["沉淀经验到 .harness/wiki/lessons"]
+    H --> C
+
+    F -->|"是"| I{"是否发现可复用策略？"}
+
+    I -->|"否"| Z["任务完成<br/>保留 task / attempt / judgment 轨迹"]
+
+    I -->|"是"| J["harness policy append<br/>生成 PolicyCandidate"]
+    J --> K["绑定 EvidenceRef<br/>attempt / judgment / reflection / lesson / doc"]
+
+    K --> L["harness policy review<br/>生成 PolicyReviewSnapshot"]
+    L --> M["冻结 candidate 当前评审输入"]
+
+    M --> N["harness policy decide<br/>生成 PolicyGateDecision"]
+    N --> O{"decision"}
+
+    O -->|"reject"| P["保留拒绝记录<br/>candidate 不进入 stable"]
+    O -->|"no_op"| Q["保留观察记录<br/>candidate 暂不变更"]
+    O -->|"promote"| R["harness policy promote<br/>显式晋升"]
+
+    R --> S["写入 stable 区<br/>例如 .harness/skills/stable"]
+    R --> T["追加 Promotion / Rollout 记录"]
+
+    S --> U["harness validate"]
+    T --> U
+    P --> U
+    Q --> U
+    Z --> U
+
+    U --> V{"validate 通过？"}
+    V -->|"否"| W["修复记录或引用问题"]
+    W --> U
+    V -->|"是"| X["提交 / 归档 / 进入下一轮任务"]
+```
+
+The core runtime chain is:
+
+```text
+Task -> Attempt -> Judgment -> Reflection -> PolicyCandidate -> ReviewSnapshot -> GateDecision -> Promotion
+```
+
+Promotion is a future explicit execution step; earlier records are audit artifacts and should not secretly mutate stable policy state.
+
 ## Go Code Style
 
 - Optimize for readability and learnability before clever abstractions.

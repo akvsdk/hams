@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Check that documentation keeps runtime boundaries accurate and does not imply Trellis runtime coupling."}
+{"file": ".harness/wiki/runbooks/trellis-development-flow.md", "reason": "Check that the diagram distinguishes Harness runtime from Trellis development workflow."}

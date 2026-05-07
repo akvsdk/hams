@@ -233,3 +233,38 @@ Added PolicyReviewSnapshot as the stable review input artifact for policy candid
 ### Next Steps
 
 - None - task complete
+
+
+## Session 7: Policy gate decision runtime slice
+
+**Date**: 2026-05-07
+**Task**: Policy gate decision runtime slice
+**Branch**: `main`
+
+### Summary
+
+Added record-only policy gate decisions for review snapshots, documented the CLI/runtime contract, and captured Trellis task context.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `035889d` | (see git log) |
+| `1fcb4d7` | (see git log) |
+| `176f8f2` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

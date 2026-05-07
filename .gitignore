@@ -1,0 +1,24 @@
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Dependency and build output
+node_modules/
+dist/
+build/
+coverage/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Trellis local runtime state
+.trellis/workspace/
+.trellis/**/__pycache__/
+.trellis/**/*.py[cod]

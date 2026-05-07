@@ -38,6 +38,13 @@ func TestRunCLICreatesTaskAttemptAndValidatesWorkspace(t *testing.T) {
 	if err := run([]string{"attempt", "append", "--task", taskID, "--summary", "CLI attempt passed", "--status", "succeeded"}); err != nil {
 		t.Fatalf("run attempt append: %v", err)
 	}
+	attemptID := findFirstJSONBaseName(t, filepath.Join(root, ".harness/raw/runs", taskID))
+	if err := run([]string{"judge", "append", "--task", taskID, "--attempt", attemptID, "--rubric", "rubric-v1", "--score", "pass", "--rationale", "tests passed", "--confidence", "high", "--judge-role", "judge"}); err != nil {
+		t.Fatalf("run judge append: %v", err)
+	}
+	if err := run([]string{"reflection", "append", "--task", taskID, "--failure-mode", "thin-coverage", "--evidence", "judge needed extra checks", "--lesson", "capture lessons next to validation", "--recommended-fix", "record both machine and human views", "--scope", "runtime"}); err != nil {
+		t.Fatalf("run reflection append: %v", err)
+	}
 	if err := run([]string{"validate"}); err != nil {
 		t.Fatalf("run validate: %v", err)
 	}
@@ -63,4 +70,21 @@ func extractTaskID(t *testing.T, manifest string) string {
 		t.Fatalf("manifest has malformed task_id: %s", manifest)
 	}
 	return manifest[start : start+end]
+}
+
+func findFirstJSONBaseName(t *testing.T, dir string) string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		return strings.TrimSuffix(entry.Name(), ".json")
+	}
+	t.Fatalf("no json files found in %s", dir)
+	return ""
 }

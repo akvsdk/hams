@@ -34,6 +34,10 @@ func run(args []string) error {
 		return runTask(rt, args[1:])
 	case "attempt":
 		return runAttempt(rt, args[1:])
+	case "judge":
+		return runJudge(rt, args[1:])
+	case "reflection":
+		return runReflection(rt, args[1:])
 	case "validate":
 		report := rt.Validate()
 		if report.OK {
@@ -105,17 +109,85 @@ func runAttempt(rt *runtime.Runtime, args []string) error {
 	return nil
 }
 
+func runJudge(rt *runtime.Runtime, args []string) error {
+	if len(args) == 0 || args[0] != "append" {
+		return fmt.Errorf("usage: harness judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>")
+	}
+
+	flags := flag.NewFlagSet("judge append", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	taskID := flags.String("task", "", "task id")
+	attemptID := flags.String("attempt", "", "attempt id")
+	rubricID := flags.String("rubric", "", "rubric id")
+	score := flags.String("score", "", "judgment score or grade")
+	rationale := flags.String("rationale", "", "judgment rationale")
+	confidence := flags.String("confidence", "", "judge confidence")
+	judgeRole := flags.String("judge-role", "", "judge role or backend")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+
+	judgment, err := rt.AppendJudgment(runtime.AppendJudgmentOptions{
+		TaskID:     *taskID,
+		AttemptID:  *attemptID,
+		RubricID:   *rubricID,
+		Score:      *score,
+		Rationale:  *rationale,
+		Confidence: *confidence,
+		JudgeRole:  *judgeRole,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, judgment.JudgmentID)
+	return nil
+}
+
+func runReflection(rt *runtime.Runtime, args []string) error {
+	if len(args) == 0 || args[0] != "append" {
+		return fmt.Errorf("usage: harness reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
+	}
+
+	flags := flag.NewFlagSet("reflection append", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	taskID := flags.String("task", "", "task id")
+	failureMode := flags.String("failure-mode", "", "failure mode")
+	evidence := flags.String("evidence", "", "supporting evidence")
+	lesson := flags.String("lesson", "", "portable lesson")
+	recommendedFix := flags.String("recommended-fix", "", "recommended fix")
+	scope := flags.String("scope", "", "applicable scope")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+
+	reflection, err := rt.AppendReflection(runtime.AppendReflectionOptions{
+		TaskID:         *taskID,
+		FailureMode:    *failureMode,
+		Evidence:       *evidence,
+		Lesson:         *lesson,
+		RecommendedFix: *recommendedFix,
+		Scope:          *scope,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, reflection.ReflectionID)
+	return nil
+}
+
 func usage() error {
 	printUsage(os.Stderr)
-	return fmt.Errorf("usage: harness <init|task|attempt|validate>")
+	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|validate>")
 }
 
 func printUsage(out *os.File) {
-	fmt.Fprintln(out, "usage: harness <init|task|attempt|validate>")
+	fmt.Fprintln(out, "usage: harness <init|task|attempt|judge|reflection|validate>")
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "commands:")
 	fmt.Fprintln(out, "  init")
 	fmt.Fprintln(out, "  task create --goal <goal> --workdir <path> [--backend-role <role>]")
 	fmt.Fprintln(out, "  attempt append --task <task-id> --summary <summary> --status <succeeded|failed|blocked|running>")
+	fmt.Fprintln(out, "  judge append --task <task-id> --attempt <attempt-id> --rubric <rubric-id> --score <score> --rationale <text> --confidence <value> --judge-role <role>")
+	fmt.Fprintln(out, "  reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
 	fmt.Fprintln(out, "  validate")
 }

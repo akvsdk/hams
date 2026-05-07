@@ -22,8 +22,12 @@ const (
 
 	// TasksManifestPath is the append-only task manifest used by the MVP slice.
 	TasksManifestPath = ".harness/state/manifests/tasks.jsonl"
+	// ReflectionsManifestPath 保存结构化反思记录，保持 append-only 方便后续做 lesson 演化审计。
+	ReflectionsManifestPath = ".harness/state/manifests/reflections.jsonl"
 
-	attemptsRoot = ".harness/raw/runs"
+	attemptsRoot     = ".harness/raw/runs"
+	judgmentsDirName = "judgments"
+	lessonsRoot      = ".harness/wiki/lessons"
 )
 
 const (
@@ -97,6 +101,27 @@ type AppendAttemptOptions struct {
 	Status  string
 }
 
+// AppendJudgmentOptions contains user input for appending a JudgmentRecord.
+type AppendJudgmentOptions struct {
+	TaskID     string
+	AttemptID  string
+	RubricID   string
+	Score      string
+	Rationale  string
+	Confidence string
+	JudgeRole  string
+}
+
+// AppendReflectionOptions contains user input for appending a ReflectionNote.
+type AppendReflectionOptions struct {
+	TaskID         string
+	FailureMode    string
+	Evidence       string
+	Lesson         string
+	RecommendedFix string
+	Scope          string
+}
+
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
 type TaskSpec struct {
 	TaskID      string    `json:"task_id"`
@@ -119,6 +144,35 @@ type AttemptRecord struct {
 	Cost         ResourceCost  `json:"cost"`
 	Latency      Latency       `json:"latency"`
 	CreatedAt    time.Time     `json:"created_at"`
+}
+
+// JudgmentRecord stores a machine-readable evaluation for one attempt artifact.
+// 这里显式保留 task_id/attempt_id，而不是只留 object_id，
+// 因为后续 validate 需要直接检查目录、attempt 文件和 judgment 之间的引用关系。
+type JudgmentRecord struct {
+	JudgmentID string    `json:"judgment_id"`
+	TaskID     string    `json:"task_id"`
+	AttemptID  string    `json:"attempt_id"`
+	ObjectID   string    `json:"object_id"`
+	RubricID   string    `json:"rubric_id"`
+	Score      string    `json:"score"`
+	Rationale  string    `json:"rationale"`
+	Confidence string    `json:"confidence"`
+	JudgeRole  string    `json:"judge_role"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// ReflectionNote stores a portable lesson plus the paired markdown lesson page.
+type ReflectionNote struct {
+	ReflectionID   string    `json:"reflection_id"`
+	TaskID         string    `json:"task_id"`
+	FailureMode    string    `json:"failure_mode"`
+	Evidence       string    `json:"evidence"`
+	Lesson         string    `json:"lesson"`
+	RecommendedFix string    `json:"recommended_fix"`
+	Scope          string    `json:"scope"`
+	LessonPath     string    `json:"lesson_path"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // RecordRef names an input material used by an attempt.
@@ -182,7 +236,15 @@ func (r *Runtime) InitWorkspace() error {
 	if err != nil {
 		return fmt.Errorf("create task manifest %s: %w", TasksManifestPath, err)
 	}
-	return file.Close()
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	reflections, err := os.OpenFile(r.path(ReflectionsManifestPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("create reflection manifest %s: %w", ReflectionsManifestPath, err)
+	}
+	return reflections.Close()
 }
 
 // CreateTask appends a TaskSpec to the task manifest and returns the persisted
@@ -280,6 +342,107 @@ func (r *Runtime) AppendAttempt(opts AppendAttemptOptions) (AttemptRecord, error
 	return attempt, nil
 }
 
+// AppendJudgment writes one immutable JudgmentRecord for an existing attempt.
+func (r *Runtime) AppendJudgment(opts AppendJudgmentOptions) (JudgmentRecord, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return JudgmentRecord{}, err
+	}
+
+	taskID := strings.TrimSpace(opts.TaskID)
+	attemptID := strings.TrimSpace(opts.AttemptID)
+	if taskID == "" {
+		return JudgmentRecord{}, errors.New("task is required")
+	}
+	if attemptID == "" {
+		return JudgmentRecord{}, errors.New("attempt is required")
+	}
+	if exists, err := r.taskExists(taskID); err != nil {
+		return JudgmentRecord{}, err
+	} else if !exists {
+		return JudgmentRecord{}, fmt.Errorf("unknown task %s", taskID)
+	}
+	if exists, err := r.attemptExists(taskID, attemptID); err != nil {
+		return JudgmentRecord{}, err
+	} else if !exists {
+		return JudgmentRecord{}, fmt.Errorf("unknown attempt %s for task %s", attemptID, taskID)
+	}
+
+	createdAt := r.Now().UTC()
+	judgment := JudgmentRecord{
+		JudgmentID: makeID("judgment", createdAt, opts.RubricID),
+		TaskID:     taskID,
+		AttemptID:  attemptID,
+		ObjectID:   attemptID,
+		RubricID:   strings.TrimSpace(opts.RubricID),
+		Score:      strings.TrimSpace(opts.Score),
+		Rationale:  strings.TrimSpace(opts.Rationale),
+		Confidence: strings.TrimSpace(opts.Confidence),
+		JudgeRole:  strings.TrimSpace(opts.JudgeRole),
+		CreatedAt:  createdAt,
+	}
+	if err := validateJudgment(judgment); err != nil {
+		return JudgmentRecord{}, err
+	}
+
+	dir := r.path(filepath.Join(attemptsRoot, taskID, judgmentsDirName))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return JudgmentRecord{}, fmt.Errorf("create judgment directory: %w", err)
+	}
+
+	judgmentID, path := nextRecordPath(dir, judgment.JudgmentID)
+	judgment.JudgmentID = judgmentID
+	if err := writeJSONFileExclusive(path, judgment); err != nil {
+		return JudgmentRecord{}, err
+	}
+	return judgment, nil
+}
+
+// AppendReflection appends a structured reflection note and a paired markdown lesson page.
+func (r *Runtime) AppendReflection(opts AppendReflectionOptions) (ReflectionNote, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return ReflectionNote{}, err
+	}
+
+	taskID := strings.TrimSpace(opts.TaskID)
+	if taskID == "" {
+		return ReflectionNote{}, errors.New("task is required")
+	}
+	if exists, err := r.taskExists(taskID); err != nil {
+		return ReflectionNote{}, err
+	} else if !exists {
+		return ReflectionNote{}, fmt.Errorf("unknown task %s", taskID)
+	}
+
+	createdAt := r.Now().UTC()
+	reflection := ReflectionNote{
+		ReflectionID:   makeID("reflection", createdAt, opts.FailureMode),
+		TaskID:         taskID,
+		FailureMode:    strings.TrimSpace(opts.FailureMode),
+		Evidence:       strings.TrimSpace(opts.Evidence),
+		Lesson:         strings.TrimSpace(opts.Lesson),
+		RecommendedFix: strings.TrimSpace(opts.RecommendedFix),
+		Scope:          strings.TrimSpace(opts.Scope),
+		CreatedAt:      createdAt,
+	}
+	reflection.LessonPath = filepath.ToSlash(filepath.Join(lessonsRoot, reflection.ReflectionID+".md"))
+	if err := validateReflection(reflection); err != nil {
+		return ReflectionNote{}, err
+	}
+
+	lessonPath := r.path(reflection.LessonPath)
+	if fileExists(lessonPath) {
+		return ReflectionNote{}, fmt.Errorf("lesson page already exists for reflection %s", reflection.ReflectionID)
+	}
+	if err := os.WriteFile(lessonPath, []byte(renderLessonMarkdown(reflection)), 0o644); err != nil {
+		return ReflectionNote{}, fmt.Errorf("write lesson page: %w", err)
+	}
+	if err := appendJSONLine(r.path(ReflectionsManifestPath), reflection); err != nil {
+		_ = os.Remove(lessonPath)
+		return ReflectionNote{}, err
+	}
+	return reflection, nil
+}
+
 // Validate checks workspace shape and record consistency. It returns every
 // issue it can find in one pass so the caller can fix files in batches.
 func (r *Runtime) Validate() ValidationReport {
@@ -313,6 +476,8 @@ func (r *Runtime) Validate() ValidationReport {
 
 	attemptErrs := r.validateAttemptFiles(taskIDs)
 	errs = append(errs, attemptErrs...)
+	errs = append(errs, r.validateJudgmentFiles(taskIDs)...)
+	errs = append(errs, r.validateReflectionManifest(taskIDs)...)
 
 	return ValidationReport{
 		OK:     len(errs) == 0,
@@ -335,6 +500,18 @@ func (r *Runtime) taskExists(taskID string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (r *Runtime) attemptExists(taskID, attemptID string) (bool, error) {
+	path := r.path(filepath.Join(attemptsRoot, taskID, attemptID+".json"))
+	var attempt AttemptRecord
+	if err := readJSONFile(path, &attempt); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read attempt %s for task %s: %w", attemptID, taskID, err)
+	}
+	return true, nil
 }
 
 func (r *Runtime) readTasks() ([]TaskSpec, []string) {
@@ -387,7 +564,7 @@ func (r *Runtime) validateAttemptFiles(taskIDs map[string]bool) []string {
 			errs = append(errs, fmt.Sprintf("%s: %v", path, walkErr))
 			return nil
 		}
-		if entry.IsDir() || filepath.Ext(path) != ".json" {
+		if entry.IsDir() || filepath.Ext(path) != ".json" || filepath.Base(filepath.Dir(path)) == judgmentsDirName {
 			return nil
 		}
 		rel, _ := filepath.Rel(r.Root, path)
@@ -438,6 +615,136 @@ func (r *Runtime) validateAttemptFiles(taskIDs map[string]bool) []string {
 	return errs
 }
 
+func (r *Runtime) validateJudgmentFiles(taskIDs map[string]bool) []string {
+	root := r.path(attemptsRoot)
+	var errs []string
+	walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", path, walkErr))
+			return nil
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".json" || filepath.Base(filepath.Dir(path)) != judgmentsDirName {
+			return nil
+		}
+		rel, _ := filepath.Rel(r.Root, path)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: cannot read: %v", filepath.ToSlash(rel), err))
+			return nil
+		}
+		if missing := missingJSONFields(data,
+			"judgment_id",
+			"task_id",
+			"attempt_id",
+			"object_id",
+			"rubric_id",
+			"score",
+			"rationale",
+			"confidence",
+			"judge_role",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s: missing required field(s): %s", filepath.ToSlash(rel), strings.Join(missing, ", ")))
+			return nil
+		}
+		var judgment JudgmentRecord
+		if err := readJSONBytes(data, &judgment); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: invalid JSON: %v", filepath.ToSlash(rel), err))
+			return nil
+		}
+		if err := validateJudgment(judgment); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", filepath.ToSlash(rel), err))
+		}
+		dirTaskID := filepath.Base(filepath.Dir(filepath.Dir(path)))
+		if dirTaskID != judgment.TaskID {
+			errs = append(errs, fmt.Sprintf("%s: directory task_id %s does not match record task_id %s", filepath.ToSlash(rel), dirTaskID, judgment.TaskID))
+		}
+		if !taskIDs[judgment.TaskID] {
+			errs = append(errs, fmt.Sprintf("%s: references unknown task %s", filepath.ToSlash(rel), judgment.TaskID))
+			return nil
+		}
+		if exists, err := r.attemptExists(judgment.TaskID, judgment.AttemptID); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", filepath.ToSlash(rel), err))
+		} else if !exists {
+			errs = append(errs, fmt.Sprintf("%s: references unknown attempt %s for task %s", filepath.ToSlash(rel), judgment.AttemptID, judgment.TaskID))
+		}
+		if judgment.ObjectID != judgment.AttemptID {
+			errs = append(errs, fmt.Sprintf("%s: object_id %s must match attempt_id %s in this MVP slice", filepath.ToSlash(rel), judgment.ObjectID, judgment.AttemptID))
+		}
+		return nil
+	})
+	if walkErr != nil {
+		errs = append(errs, fmt.Sprintf("%s: scan failed: %v", attemptsRoot, walkErr))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
+func (r *Runtime) validateReflectionManifest(taskIDs map[string]bool) []string {
+	path := r.path(ReflectionsManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: cannot open: %v", ReflectionsManifestPath, err)}
+	}
+	defer file.Close()
+
+	var errs []string
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if missing := missingJSONFields([]byte(line),
+			"reflection_id",
+			"task_id",
+			"failure_mode",
+			"evidence",
+			"lesson",
+			"recommended_fix",
+			"scope",
+			"lesson_path",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s line %d: missing required field(s): %s", ReflectionsManifestPath, lineNo, strings.Join(missing, ", ")))
+			continue
+		}
+		var reflection ReflectionNote
+		if err := json.Unmarshal([]byte(line), &reflection); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", ReflectionsManifestPath, lineNo, err))
+			continue
+		}
+		if err := validateReflection(reflection); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", ReflectionsManifestPath, lineNo, err))
+		}
+		if seen[reflection.ReflectionID] {
+			errs = append(errs, fmt.Sprintf("%s line %d: duplicate reflection_id %s", ReflectionsManifestPath, lineNo, reflection.ReflectionID))
+		}
+		seen[reflection.ReflectionID] = true
+		if !taskIDs[reflection.TaskID] {
+			errs = append(errs, fmt.Sprintf("%s line %d: references unknown task %s", ReflectionsManifestPath, lineNo, reflection.TaskID))
+		}
+		if !strings.HasPrefix(reflection.LessonPath, lessonsRoot+"/") {
+			errs = append(errs, fmt.Sprintf("%s line %d: lesson_path must stay under %s", ReflectionsManifestPath, lineNo, lessonsRoot))
+			continue
+		}
+		if !fileExists(r.path(reflection.LessonPath)) {
+			errs = append(errs, fmt.Sprintf("%s line %d: lesson page missing at %s", ReflectionsManifestPath, lineNo, reflection.LessonPath))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", ReflectionsManifestPath, err))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func validateTask(task TaskSpec) error {
 	var errs []string
 	if strings.TrimSpace(task.TaskID) == "" {
@@ -473,6 +780,79 @@ func validateAttempt(attempt AttemptRecord) error {
 		errs = append(errs, "outputs.summary is required")
 	}
 	if attempt.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func validateJudgment(judgment JudgmentRecord) error {
+	var errs []string
+	if strings.TrimSpace(judgment.JudgmentID) == "" {
+		errs = append(errs, "judgment_id is required")
+	}
+	if strings.TrimSpace(judgment.TaskID) == "" {
+		errs = append(errs, "task_id is required")
+	}
+	if strings.TrimSpace(judgment.AttemptID) == "" {
+		errs = append(errs, "attempt_id is required")
+	}
+	if strings.TrimSpace(judgment.ObjectID) == "" {
+		errs = append(errs, "object_id is required")
+	}
+	if strings.TrimSpace(judgment.RubricID) == "" {
+		errs = append(errs, "rubric_id is required")
+	}
+	if strings.TrimSpace(judgment.Score) == "" {
+		errs = append(errs, "score is required")
+	}
+	if strings.TrimSpace(judgment.Rationale) == "" {
+		errs = append(errs, "rationale is required")
+	}
+	if strings.TrimSpace(judgment.Confidence) == "" {
+		errs = append(errs, "confidence is required")
+	}
+	if strings.TrimSpace(judgment.JudgeRole) == "" {
+		errs = append(errs, "judge_role is required")
+	}
+	if judgment.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func validateReflection(reflection ReflectionNote) error {
+	var errs []string
+	if strings.TrimSpace(reflection.ReflectionID) == "" {
+		errs = append(errs, "reflection_id is required")
+	}
+	if strings.TrimSpace(reflection.TaskID) == "" {
+		errs = append(errs, "task_id is required")
+	}
+	if strings.TrimSpace(reflection.FailureMode) == "" {
+		errs = append(errs, "failure_mode is required")
+	}
+	if strings.TrimSpace(reflection.Evidence) == "" {
+		errs = append(errs, "evidence is required")
+	}
+	if strings.TrimSpace(reflection.Lesson) == "" {
+		errs = append(errs, "lesson is required")
+	}
+	if strings.TrimSpace(reflection.RecommendedFix) == "" {
+		errs = append(errs, "recommended_fix is required")
+	}
+	if strings.TrimSpace(reflection.Scope) == "" {
+		errs = append(errs, "scope is required")
+	}
+	if strings.TrimSpace(reflection.LessonPath) == "" {
+		errs = append(errs, "lesson_path is required")
+	}
+	if reflection.CreatedAt.IsZero() {
 		errs = append(errs, "created_at is required")
 	}
 	if len(errs) > 0 {
@@ -522,6 +902,10 @@ func writeJSONFileExclusive(path string, value any) error {
 }
 
 func nextAttemptPath(dir, baseID string) (string, string) {
+	return nextRecordPath(dir, baseID)
+}
+
+func nextRecordPath(dir, baseID string) (string, string) {
 	id := baseID
 	path := filepath.Join(dir, id+".json")
 	for suffix := 2; fileExists(path); suffix++ {
@@ -599,4 +983,29 @@ func cleanStrings(values []string) []string {
 		}
 	}
 	return out
+}
+
+func renderLessonMarkdown(reflection ReflectionNote) string {
+	// Markdown lesson 不是结构化记录的替代品，而是给人类维护者阅读、引用和二次编辑的视图层。
+	// JSON 保证机器稳定消费；Markdown 保证经验能进入 wiki 工作流。
+	return fmt.Sprintf(`# Lesson: %s
+
+- Reflection ID: %s
+- Task ID: %s
+- Failure Mode: %s
+- Scope: %s
+- Created At: %s
+
+## Evidence
+
+%s
+
+## Lesson
+
+%s
+
+## Recommended Fix
+
+%s
+`, reflection.ReflectionID, reflection.ReflectionID, reflection.TaskID, reflection.FailureMode, reflection.Scope, reflection.CreatedAt.Format(time.RFC3339), reflection.Evidence, reflection.Lesson, reflection.RecommendedFix)
 }

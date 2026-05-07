@@ -149,6 +149,101 @@ func TestAppendAttemptRejectsUnknownTask(t *testing.T) {
 	}
 }
 
+func TestAppendJudgmentWritesImmutableJudgmentRecord(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	task, err := rt.CreateTask(CreateTaskOptions{
+		Goal:    "Judge an attempt",
+		Workdir: "/tmp/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := rt.AppendAttempt(AppendAttemptOptions{
+		TaskID:  task.TaskID,
+		Summary: "ran checks",
+		Status:  AttemptSucceeded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	judgment, err := rt.AppendJudgment(AppendJudgmentOptions{
+		TaskID:     task.TaskID,
+		AttemptID:  attempt.AttemptID,
+		RubricID:   "rubric-v1",
+		Score:      "pass",
+		Rationale:  "tests and review passed",
+		Confidence: "high",
+		JudgeRole:  "meta-reviewer",
+	})
+	if err != nil {
+		t.Fatalf("AppendJudgment() error = %v", err)
+	}
+
+	path := filepath.Join(root, ".harness/raw/runs", task.TaskID, "judgments", judgment.JudgmentID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("judgment record missing: %v", err)
+	}
+
+	var got JudgmentRecord
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("judgment record is invalid JSON: %v", err)
+	}
+	if got.ObjectID != attempt.AttemptID || got.TaskID != task.TaskID || got.Score != "pass" {
+		t.Fatalf("unexpected judgment: %#v", got)
+	}
+}
+
+func TestAppendReflectionWritesJSONAndMarkdownLesson(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	task, err := rt.CreateTask(CreateTaskOptions{
+		Goal:    "Learn from a failure",
+		Workdir: "/tmp/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reflection, err := rt.AppendReflection(AppendReflectionOptions{
+		TaskID:         task.TaskID,
+		FailureMode:    "missing-validation",
+		Evidence:       "validate accepted a dangling record",
+		Lesson:         "keep reference checks close to append paths",
+		RecommendedFix: "validate linked files before writing derived records",
+		Scope:          "runtime validation changes",
+	})
+	if err != nil {
+		t.Fatalf("AppendReflection() error = %v", err)
+	}
+
+	records := readJSONLLines[ReflectionNote](t, filepath.Join(root, ReflectionsManifestPath))
+	if len(records) != 1 {
+		t.Fatalf("reflection records = %d", len(records))
+	}
+	if records[0].ReflectionID != reflection.ReflectionID || records[0].LessonPath == "" {
+		t.Fatalf("unexpected reflection record: %#v", records[0])
+	}
+
+	lessonPath := filepath.Join(root, filepath.FromSlash(reflection.LessonPath))
+	data, err := os.ReadFile(lessonPath)
+	if err != nil {
+		t.Fatalf("lesson page missing: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{reflection.ReflectionID, reflection.Lesson, reflection.RecommendedFix} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("lesson page missing %q:\n%s", want, content)
+		}
+	}
+}
+
 func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -185,6 +280,56 @@ func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 
 	joined := strings.Join(report.Errors, "\n")
 	for _, want := range []string{"task_id is required", "goal is required", "references unknown task"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("validation errors missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestValidateRejectsDanglingJudgmentAndIncompleteReflection(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	taskLine := `{"task_id":"task-1","goal":"demo","constraints":[],"workdir":"/tmp/project","backend_role":"actor","created_at":"2026-05-07T10:11:12Z"}`
+	if err := os.WriteFile(filepath.Join(root, TasksManifestPath), []byte(taskLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	judgmentDir := filepath.Join(root, ".harness/raw/runs/task-1/judgments")
+	if err := os.MkdirAll(judgmentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	judgmentJSON := `{
+		"judgment_id":"judgment-1",
+		"task_id":"task-1",
+		"attempt_id":"attempt-missing",
+		"object_id":"attempt-mismatch",
+		"rubric_id":"rubric-v1",
+		"score":"fail",
+		"rationale":"attempt file is missing",
+		"confidence":"medium",
+		"judge_role":"judge",
+		"created_at":"2026-05-07T10:11:12Z"
+	}`
+	if err := os.WriteFile(filepath.Join(judgmentDir, "judgment-1.json"), []byte(judgmentJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reflectionLine := `{"reflection_id":"reflection-1","task_id":"task-missing","failure_mode":"bad-link","lesson":"keep links valid","recommended_fix":"rewrite record","scope":"runtime","created_at":"2026-05-07T10:11:12Z"}`
+	if err := os.WriteFile(filepath.Join(root, ReflectionsManifestPath), []byte(reflectionLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+
+	joined := strings.Join(report.Errors, "\n")
+	for _, want := range []string{
+		"references unknown attempt attempt-missing for task task-1",
+		"object_id attempt-mismatch must match attempt_id attempt-missing",
+		"missing required field(s): evidence, lesson_path",
+	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("validation errors missing %q:\n%s", want, joined)
 		}
@@ -245,6 +390,28 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 	if _, err := rt.AppendAttempt(AppendAttemptOptions{TaskID: task.TaskID, Summary: "passed", Status: AttemptSucceeded}); err != nil {
 		t.Fatal(err)
 	}
+	attempt := readAttempts(t, rt.Root, task.TaskID)[0]
+	if _, err := rt.AppendJudgment(AppendJudgmentOptions{
+		TaskID:     task.TaskID,
+		AttemptID:  attempt.AttemptID,
+		RubricID:   "rubric-v1",
+		Score:      "pass",
+		Rationale:  "green checks",
+		Confidence: "high",
+		JudgeRole:  "judge",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.AppendReflection(AppendReflectionOptions{
+		TaskID:         task.TaskID,
+		FailureMode:    "regression-gap",
+		Evidence:       "judge found a gap before release",
+		Lesson:         "capture lessons as part of validation",
+		RecommendedFix: "write both JSON and markdown records",
+		Scope:          "local harness runtime",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	report := rt.Validate()
 	if !report.OK {
@@ -269,6 +436,32 @@ func readJSONLLines[T any](t *testing.T, path string) []T {
 			t.Fatalf("decode %s: %v", path, err)
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+func readAttempts(t *testing.T, root, taskID string) []AttemptRecord {
+	t.Helper()
+
+	dir := filepath.Join(root, ".harness/raw/runs", taskID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []AttemptRecord
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var attempt AttemptRecord
+		if err := json.Unmarshal(data, &attempt); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, attempt)
 	}
 	return out
 }

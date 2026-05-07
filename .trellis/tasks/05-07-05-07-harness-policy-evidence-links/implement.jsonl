@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Defines the current Harness runtime CLI signatures, validation matrix, and test expectations that this new slice must extend."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Source of truth for PolicyCandidate fields and the right place to add the new EvidenceRef contract."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"Documents the user-facing CLI workflow that must reflect repeated evidence-ref flags and validation behavior."}
+{"file":".harness/wiki/metrics/index.md","reason":"Explains why policy candidates need structured provenance for future Evolution Yield and review metrics."}
+{"file":".harness/wiki/roadmap/mvp-roadmap.md","reason":"Keeps scope disciplined: add review inputs only, not full gate or leaderboard automation."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Preserves the local-first boundary and keeps policy evidence inside repo-local auditable files."}

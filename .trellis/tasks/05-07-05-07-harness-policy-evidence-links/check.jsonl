@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Review must verify CLI signature changes, runtime validation coverage, and regression-safe test updates for evidence refs."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Review must ensure EvidenceRef and PolicyCandidate contracts remain aligned between runtime structs and docs."}
+{"file":".harness/wiki/metrics/index.md","reason":"Review must keep the evidence design grounded in future measurable candidate evaluation rather than ad hoc prose."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Review must ensure evidence refs stay repo-local, auditable, and do not bypass the local Harness boundary."}

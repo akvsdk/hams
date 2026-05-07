@@ -67,6 +67,14 @@ func TestRunCLICreatesTaskAttemptAndValidatesWorkspace(t *testing.T) {
 	if err := run([]string{"policy", "review", "--candidate", candidateID, "--reviewer", "cli-reviewer", "--notes", "freeze candidate input"}); err != nil {
 		t.Fatalf("run policy review: %v", err)
 	}
+	reviewData, err := os.ReadFile(filepath.Join(root, ".harness/state/manifests/policy_reviews.jsonl"))
+	if err != nil {
+		t.Fatalf("read policy reviews manifest: %v", err)
+	}
+	snapshotID := extractSnapshotID(t, string(reviewData))
+	if err := run([]string{"policy", "decide", "--snapshot", snapshotID, "--decision", "no_op", "--rationale", "CLI smoke only records the gate decision", "--decider", "cli-gate"}); err != nil {
+		t.Fatalf("run policy decide: %v", err)
+	}
 	if err := run([]string{"validate"}); err != nil {
 		t.Fatalf("run validate: %v", err)
 	}
@@ -106,6 +114,22 @@ func extractCandidateID(t *testing.T, manifest string) string {
 	end := strings.Index(manifest[start:], `"`)
 	if end < 0 {
 		t.Fatalf("manifest has malformed candidate_id: %s", manifest)
+	}
+	return manifest[start : start+end]
+}
+
+func extractSnapshotID(t *testing.T, manifest string) string {
+	t.Helper()
+
+	const key = `"snapshot_id":"`
+	start := strings.Index(manifest, key)
+	if start < 0 {
+		t.Fatalf("manifest missing snapshot_id: %s", manifest)
+	}
+	start += len(key)
+	end := strings.Index(manifest[start:], `"`)
+	if end < 0 {
+		t.Fatalf("manifest has malformed snapshot_id: %s", manifest)
 	}
 	return manifest[start : start+end]
 }

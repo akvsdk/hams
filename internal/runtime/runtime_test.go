@@ -52,6 +52,14 @@ func TestInitWorkspaceCreatesRequiredDirectoriesAndManifest(t *testing.T) {
 	if len(policies) != 0 {
 		t.Fatalf("new policies manifest should be empty, got %q", string(policies))
 	}
+
+	decisions, err := os.ReadFile(filepath.Join(root, PolicyDecisionsManifestPath))
+	if err != nil {
+		t.Fatalf("policy decisions manifest missing: %v", err)
+	}
+	if len(decisions) != 0 {
+		t.Fatalf("new policy decisions manifest should be empty, got %q", string(decisions))
+	}
 }
 
 func TestCreateTaskAppendsTaskSpec(t *testing.T) {
@@ -370,6 +378,41 @@ func TestAppendPolicyReviewSnapshotWritesJSONAndMarkdown(t *testing.T) {
 	}
 }
 
+func TestAppendPolicyGateDecisionWritesJSONAndMarkdown(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	snapshot := createPolicyReviewSnapshot(t, rt)
+
+	decision, err := rt.AppendPolicyGateDecision(AppendPolicyGateDecisionOptions{
+		SnapshotID: snapshot.SnapshotID,
+		Decision:   "promote",
+		Rationale:  "frozen evidence meets the local gate",
+		Decider:    "gate-reviewer",
+	})
+	if err != nil {
+		t.Fatalf("AppendPolicyGateDecision() error = %v", err)
+	}
+
+	records := readJSONLLines[PolicyGateDecision](t, filepath.Join(root, PolicyDecisionsManifestPath))
+	if len(records) != 1 {
+		t.Fatalf("policy decision records = %d", len(records))
+	}
+	if records[0].SnapshotID != snapshot.SnapshotID || records[0].CandidateID != snapshot.CandidateID || records[0].Decision != "promote" {
+		t.Fatalf("unexpected decision record: %#v", records[0])
+	}
+
+	pagePath := filepath.Join(root, filepath.FromSlash(decision.DecisionPath))
+	data, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatalf("decision page missing: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{decision.DecisionID, snapshot.SnapshotID, snapshot.CandidateID, "frozen evidence meets"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("decision page missing %q:\n%s", want, content)
+		}
+	}
+}
+
 func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -526,6 +569,36 @@ func TestValidateRejectsInvalidPolicyReviewSnapshot(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsInvalidPolicyGateDecision(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	snapshot := createPolicyReviewSnapshot(t, rt)
+
+	lines := strings.Join([]string{
+		`{"decision_id":"decision-1","snapshot_id":"missing-snapshot","candidate_id":"` + snapshot.CandidateID + `","decision":"maybe","rationale":"unclear","decider":"gate","decision_path":".harness/archive/policies/decisions/decision-1.md","created_at":"2026-05-07T10:11:12Z"}`,
+		`{"decision_id":"decision-2","snapshot_id":"` + snapshot.SnapshotID + `","candidate_id":"different-candidate","decision":"reject","rationale":"review found risk","decider":"gate","decision_path":".harness/archive/policies/decisions/decision-2.md","created_at":"2026-05-07T10:11:12Z"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(root, PolicyDecisionsManifestPath), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+
+	joined := strings.Join(report.Errors, "\n")
+	for _, want := range []string{
+		"decision must be one of no_op, promote, reject",
+		"references unknown policy review snapshot missing-snapshot",
+		"candidate_id does not match referenced snapshot",
+		"decision page missing at .harness/archive/policies/decisions/decision-2.md",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("validation errors missing %q:\n%s", want, joined)
+		}
+	}
+}
+
 func TestValidateRejectsMissingRequiredJSONFields(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -615,6 +688,23 @@ func TestValidateAcceptsCreatedTaskAndAttempt(t *testing.T) {
 			"judgment:" + filepath.ToSlash(filepath.Join(attemptsRoot, task.TaskID, judgmentsDirName, judgment.JudgmentID+".json")),
 			"lesson:" + reflection.LessonPath,
 		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	candidate := readJSONLLines[PolicyCandidate](t, filepath.Join(rt.Root, PoliciesManifestPath))[0]
+	snapshot, err := rt.AppendPolicyReviewSnapshot(AppendPolicyReviewSnapshotOptions{
+		CandidateID: candidate.CandidateID,
+		Reviewer:    "runtime-reviewer",
+		Notes:       "freeze policy candidate before gate",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.AppendPolicyGateDecision(AppendPolicyGateDecisionOptions{
+		SnapshotID: snapshot.SnapshotID,
+		Decision:   "no_op",
+		Rationale:  "record-only validation path keeps candidate unchanged",
+		Decider:    "runtime-gate",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -732,4 +822,19 @@ func createPolicyCandidateWithEvidence(t *testing.T, rt *Runtime) PolicyCandidat
 		t.Fatal(err)
 	}
 	return candidate
+}
+
+func createPolicyReviewSnapshot(t *testing.T, rt *Runtime) PolicyReviewSnapshot {
+	t.Helper()
+
+	candidate := createPolicyCandidateWithEvidence(t, rt)
+	snapshot, err := rt.AppendPolicyReviewSnapshot(AppendPolicyReviewSnapshotOptions{
+		CandidateID: candidate.CandidateID,
+		Reviewer:    "reviewer",
+		Notes:       "freeze this candidate for gate input",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
 }

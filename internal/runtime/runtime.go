@@ -28,12 +28,15 @@ const (
 	PoliciesManifestPath = ".harness/state/manifests/policies.jsonl"
 	// PolicyReviewsManifestPath 保存策略评审快照，冻结后续 gate 可消费的输入。
 	PolicyReviewsManifestPath = ".harness/state/manifests/policy_reviews.jsonl"
+	// PolicyDecisionsManifestPath 保存 gate 决策记录；决策只记录结论，不执行 promotion。
+	PolicyDecisionsManifestPath = ".harness/state/manifests/policy_decisions.jsonl"
 
-	attemptsRoot      = ".harness/raw/runs"
-	judgmentsDirName  = "judgments"
-	lessonsRoot       = ".harness/wiki/lessons"
-	policiesRoot      = ".harness/archive/policies"
-	policyReviewsRoot = ".harness/archive/policies/reviews"
+	attemptsRoot        = ".harness/raw/runs"
+	judgmentsDirName    = "judgments"
+	lessonsRoot         = ".harness/wiki/lessons"
+	policiesRoot        = ".harness/archive/policies"
+	policyReviewsRoot   = ".harness/archive/policies/reviews"
+	policyDecisionsRoot = ".harness/archive/policies/decisions"
 )
 
 const (
@@ -54,6 +57,7 @@ var RequiredDirectories = []string{
 	".harness",
 	".harness/archive",
 	".harness/archive/policies",
+	".harness/archive/policies/decisions",
 	".harness/archive/policies/reviews",
 	".harness/archive/rollouts",
 	".harness/raw",
@@ -92,6 +96,12 @@ var allowedPolicyGateStatuses = map[string]bool{
 	"rejected":    true,
 	"promoted":    true,
 	"rolled_back": true,
+}
+
+var allowedPolicyDecisions = map[string]bool{
+	"no_op":   true,
+	"promote": true,
+	"reject":  true,
 }
 
 var allowedPolicyArtifactKinds = map[string]bool{
@@ -167,6 +177,14 @@ type AppendPolicyReviewSnapshotOptions struct {
 	CandidateID string
 	Reviewer    string
 	Notes       string
+}
+
+// AppendPolicyGateDecisionOptions contains user input for recording a gate decision.
+type AppendPolicyGateDecisionOptions struct {
+	SnapshotID string
+	Decision   string
+	Rationale  string
+	Decider    string
 }
 
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
@@ -261,6 +279,20 @@ type PolicyReviewSnapshot struct {
 	CreatedAt       time.Time     `json:"created_at"`
 }
 
+// PolicyGateDecision records the gate result for one frozen review snapshot.
+// 决策记录只引用 snapshot，不直接修改 candidate/stable 文件；这样 promotion
+// 可以在后续独立命令中显式执行，并且每一步都有可审计的输入和结论。
+type PolicyGateDecision struct {
+	DecisionID   string    `json:"decision_id"`
+	SnapshotID   string    `json:"snapshot_id"`
+	CandidateID  string    `json:"candidate_id"`
+	Decision     string    `json:"decision"`
+	Rationale    string    `json:"rationale"`
+	Decider      string    `json:"decider"`
+	DecisionPath string    `json:"decision_path"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 // RecordRef names an input material used by an attempt.
 type RecordRef struct {
 	Path    string `json:"path"`
@@ -346,7 +378,15 @@ func (r *Runtime) InitWorkspace() error {
 	if err != nil {
 		return fmt.Errorf("create policy review manifest %s: %w", PolicyReviewsManifestPath, err)
 	}
-	return reviews.Close()
+	if err := reviews.Close(); err != nil {
+		return err
+	}
+
+	decisions, err := os.OpenFile(r.path(PolicyDecisionsManifestPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("create policy decision manifest %s: %w", PolicyDecisionsManifestPath, err)
+	}
+	return decisions.Close()
 }
 
 // CreateTask appends a TaskSpec to the task manifest and returns the persisted
@@ -647,6 +687,53 @@ func (r *Runtime) AppendPolicyReviewSnapshot(opts AppendPolicyReviewSnapshotOpti
 	return snapshot, nil
 }
 
+// AppendPolicyGateDecision records a decision for an existing frozen review snapshot.
+func (r *Runtime) AppendPolicyGateDecision(opts AppendPolicyGateDecisionOptions) (PolicyGateDecision, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return PolicyGateDecision{}, err
+	}
+
+	snapshotID := strings.TrimSpace(opts.SnapshotID)
+	if snapshotID == "" {
+		return PolicyGateDecision{}, errors.New("snapshot is required")
+	}
+	snapshot, err := r.findPolicyReviewSnapshot(snapshotID)
+	if err != nil {
+		return PolicyGateDecision{}, err
+	}
+
+	createdAt := r.Now().UTC()
+	decision := PolicyGateDecision{
+		DecisionID:  makeID("policy-decision", createdAt, snapshot.SnapshotID),
+		SnapshotID:  snapshot.SnapshotID,
+		CandidateID: snapshot.CandidateID,
+		Decision:    strings.TrimSpace(opts.Decision),
+		Rationale:   strings.TrimSpace(opts.Rationale),
+		Decider:     strings.TrimSpace(opts.Decider),
+		CreatedAt:   createdAt,
+	}
+	if decision.Decider == "" {
+		decision.Decider = "manual-gate"
+	}
+	decision.DecisionPath = filepath.ToSlash(filepath.Join(policyDecisionsRoot, decision.DecisionID+".md"))
+	if err := validatePolicyGateDecision(decision); err != nil {
+		return PolicyGateDecision{}, err
+	}
+
+	decisionPath := r.path(decision.DecisionPath)
+	if fileExists(decisionPath) {
+		return PolicyGateDecision{}, fmt.Errorf("decision page already exists for gate decision %s", decision.DecisionID)
+	}
+	if err := os.WriteFile(decisionPath, []byte(renderPolicyGateDecisionMarkdown(decision, snapshot)), 0o644); err != nil {
+		return PolicyGateDecision{}, fmt.Errorf("write policy gate decision page: %w", err)
+	}
+	if err := appendJSONLine(r.path(PolicyDecisionsManifestPath), decision); err != nil {
+		_ = os.Remove(decisionPath)
+		return PolicyGateDecision{}, err
+	}
+	return decision, nil
+}
+
 // Validate checks workspace shape and record consistency. It returns every
 // issue it can find in one pass so the caller can fix files in batches.
 func (r *Runtime) Validate() ValidationReport {
@@ -684,6 +771,7 @@ func (r *Runtime) Validate() ValidationReport {
 	errs = append(errs, r.validateReflectionManifest(taskIDs)...)
 	errs = append(errs, r.validatePolicyManifest()...)
 	errs = append(errs, r.validatePolicyReviewManifest()...)
+	errs = append(errs, r.validatePolicyDecisionManifest()...)
 
 	return ValidationReport{
 		OK:     len(errs) == 0,
@@ -731,6 +819,19 @@ func (r *Runtime) findPolicyCandidate(candidateID string) (PolicyCandidate, erro
 		}
 	}
 	return PolicyCandidate{}, fmt.Errorf("unknown policy candidate %s", candidateID)
+}
+
+func (r *Runtime) findPolicyReviewSnapshot(snapshotID string) (PolicyReviewSnapshot, error) {
+	snapshots, errs := r.readPolicyReviewSnapshots()
+	if len(errs) > 0 {
+		return PolicyReviewSnapshot{}, errors.New(strings.Join(errs, "; "))
+	}
+	for _, snapshot := range snapshots {
+		if snapshot.SnapshotID == snapshotID {
+			return snapshot, nil
+		}
+	}
+	return PolicyReviewSnapshot{}, fmt.Errorf("unknown policy review snapshot %s", snapshotID)
 }
 
 func (r *Runtime) readTasks() ([]TaskSpec, []string) {
@@ -1110,6 +1211,80 @@ func (r *Runtime) validatePolicyReviewManifest() []string {
 	return errs
 }
 
+func (r *Runtime) validatePolicyDecisionManifest() []string {
+	path := r.path(PolicyDecisionsManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: cannot open: %v", PolicyDecisionsManifestPath, err)}
+	}
+	defer file.Close()
+
+	snapshots, snapshotErrs := r.readPolicyReviewSnapshots()
+	var errs []string
+	errs = append(errs, snapshotErrs...)
+	snapshotByID := map[string]PolicyReviewSnapshot{}
+	for _, snapshot := range snapshots {
+		snapshotByID[snapshot.SnapshotID] = snapshot
+	}
+
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if missing := missingJSONFields([]byte(line),
+			"decision_id",
+			"snapshot_id",
+			"candidate_id",
+			"decision",
+			"rationale",
+			"decider",
+			"decision_path",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s line %d: missing required field(s): %s", PolicyDecisionsManifestPath, lineNo, strings.Join(missing, ", ")))
+			continue
+		}
+		var decision PolicyGateDecision
+		if err := json.Unmarshal([]byte(line), &decision); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", PolicyDecisionsManifestPath, lineNo, err))
+			continue
+		}
+		if err := validatePolicyGateDecision(decision); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", PolicyDecisionsManifestPath, lineNo, err))
+		}
+		if seen[decision.DecisionID] {
+			errs = append(errs, fmt.Sprintf("%s line %d: duplicate decision_id %s", PolicyDecisionsManifestPath, lineNo, decision.DecisionID))
+		}
+		seen[decision.DecisionID] = true
+		snapshot, ok := snapshotByID[decision.SnapshotID]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("%s line %d: references unknown policy review snapshot %s", PolicyDecisionsManifestPath, lineNo, decision.SnapshotID))
+		} else if decision.CandidateID != snapshot.CandidateID {
+			errs = append(errs, fmt.Sprintf("%s line %d: candidate_id does not match referenced snapshot", PolicyDecisionsManifestPath, lineNo))
+		}
+		if !strings.HasPrefix(decision.DecisionPath, policyDecisionsRoot+"/") {
+			errs = append(errs, fmt.Sprintf("%s line %d: decision_path must stay under %s", PolicyDecisionsManifestPath, lineNo, policyDecisionsRoot))
+			continue
+		}
+		if !fileExists(r.path(decision.DecisionPath)) {
+			errs = append(errs, fmt.Sprintf("%s line %d: decision page missing at %s", PolicyDecisionsManifestPath, lineNo, decision.DecisionPath))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PolicyDecisionsManifestPath, err))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func (r *Runtime) readPolicyCandidates() ([]PolicyCandidate, []string) {
 	path := r.path(PoliciesManifestPath)
 	file, err := os.Open(path)
@@ -1146,6 +1321,44 @@ func (r *Runtime) readPolicyCandidates() ([]PolicyCandidate, []string) {
 		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PoliciesManifestPath, err))
 	}
 	return candidates, errs
+}
+
+func (r *Runtime) readPolicyReviewSnapshots() ([]PolicyReviewSnapshot, []string) {
+	path := r.path(PolicyReviewsManifestPath)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, []string{fmt.Sprintf("%s: cannot open: %v", PolicyReviewsManifestPath, err)}
+	}
+	defer file.Close()
+
+	var snapshots []PolicyReviewSnapshot
+	var errs []string
+	scanner := bufio.NewScanner(file)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var snapshot PolicyReviewSnapshot
+		if err := json.Unmarshal([]byte(line), &snapshot); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: invalid JSON: %v", PolicyReviewsManifestPath, lineNo, err))
+			continue
+		}
+		if err := validatePolicyReviewSnapshot(snapshot); err != nil {
+			errs = append(errs, fmt.Sprintf("%s line %d: %v", PolicyReviewsManifestPath, lineNo, err))
+			continue
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	if err := scanner.Err(); err != nil {
+		errs = append(errs, fmt.Sprintf("%s: read failed: %v", PolicyReviewsManifestPath, err))
+	}
+	return snapshots, errs
 }
 
 func validateTask(task TaskSpec) error {
@@ -1348,6 +1561,38 @@ func validatePolicyReviewSnapshot(snapshot PolicyReviewSnapshot) error {
 	return nil
 }
 
+func validatePolicyGateDecision(decision PolicyGateDecision) error {
+	var errs []string
+	if strings.TrimSpace(decision.DecisionID) == "" {
+		errs = append(errs, "decision_id is required")
+	}
+	if strings.TrimSpace(decision.SnapshotID) == "" {
+		errs = append(errs, "snapshot_id is required")
+	}
+	if strings.TrimSpace(decision.CandidateID) == "" {
+		errs = append(errs, "candidate_id is required")
+	}
+	if !allowedPolicyDecisions[decision.Decision] {
+		errs = append(errs, fmt.Sprintf("decision must be one of %s", strings.Join(allowedPolicyDecisionsList(), ", ")))
+	}
+	if strings.TrimSpace(decision.Rationale) == "" {
+		errs = append(errs, "rationale is required")
+	}
+	if strings.TrimSpace(decision.Decider) == "" {
+		errs = append(errs, "decider is required")
+	}
+	if strings.TrimSpace(decision.DecisionPath) == "" {
+		errs = append(errs, "decision_path is required")
+	}
+	if decision.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
 func policySnapshotMismatches(snapshot PolicyReviewSnapshot, candidate PolicyCandidate) []string {
 	var mismatches []string
 	if snapshot.ChangedArtifact != candidate.ChangedArtifact {
@@ -1396,6 +1641,15 @@ func allowedPolicyGateStatusesList() []string {
 	}
 	sort.Strings(statuses)
 	return statuses
+}
+
+func allowedPolicyDecisionsList() []string {
+	decisions := make([]string, 0, len(allowedPolicyDecisions))
+	for decision := range allowedPolicyDecisions {
+		decisions = append(decisions, decision)
+	}
+	sort.Strings(decisions)
+	return decisions
 }
 
 func allowedPolicyArtifactKindsList() []string {
@@ -1780,4 +2034,26 @@ func renderPolicyReviewSnapshotMarkdown(snapshot PolicyReviewSnapshot) string {
 
 %s
 `, snapshot.SnapshotID, snapshot.SnapshotID, snapshot.CandidateID, snapshot.ChangedArtifact, snapshot.GateStatus, snapshot.Reviewer, snapshot.CreatedAt.Format(time.RFC3339), snapshot.ExpectedGain, snapshot.SandboxResult, evidenceLines.String(), snapshot.Notes)
+}
+
+func renderPolicyGateDecisionMarkdown(decision PolicyGateDecision, snapshot PolicyReviewSnapshot) string {
+	return fmt.Sprintf(`# Policy Gate Decision: %s
+
+- Decision ID: %s
+- Snapshot ID: %s
+- Candidate ID: %s
+- Decision: %s
+- Decider: %s
+- Created At: %s
+
+## Rationale
+
+%s
+
+## Frozen Review Input
+
+- Changed Artifact: %s
+- Gate Status At Review: %s
+- Review Snapshot Path: %s
+`, decision.DecisionID, decision.DecisionID, decision.SnapshotID, decision.CandidateID, decision.Decision, decision.Decider, decision.CreatedAt.Format(time.RFC3339), decision.Rationale, snapshot.ChangedArtifact, snapshot.GateStatus, snapshot.SnapshotPath)
 }

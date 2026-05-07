@@ -191,15 +191,17 @@ func runReflection(rt *runtime.Runtime, args []string) error {
 
 func runPolicy(rt *runtime.Runtime, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: harness policy <append|review>")
+		return fmt.Errorf("usage: harness policy <append|review|decide>")
 	}
 	switch args[0] {
 	case "append":
 		return runPolicyAppend(rt, args[1:])
 	case "review":
 		return runPolicyReview(rt, args[1:])
+	case "decide":
+		return runPolicyDecide(rt, args[1:])
 	default:
-		return fmt.Errorf("usage: harness policy <append|review>")
+		return fmt.Errorf("usage: harness policy <append|review|decide>")
 	}
 }
 
@@ -256,6 +258,31 @@ func runPolicyReview(rt *runtime.Runtime, args []string) error {
 	return nil
 }
 
+func runPolicyDecide(rt *runtime.Runtime, args []string) error {
+	// policy decide 只记录 gate 结论；真正的 promotion/rollback 会在后续命令显式执行。
+	flags := flag.NewFlagSet("policy decide", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	snapshotID := flags.String("snapshot", "", "policy review snapshot id")
+	decisionValue := flags.String("decision", "", "gate decision: promote, reject, or no_op")
+	rationale := flags.String("rationale", "", "decision rationale")
+	decider := flags.String("decider", "", "decider role or name")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	decision, err := rt.AppendPolicyGateDecision(runtime.AppendPolicyGateDecisionOptions{
+		SnapshotID: *snapshotID,
+		Decision:   *decisionValue,
+		Rationale:  *rationale,
+		Decider:    *decider,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, decision.DecisionID)
+	return nil
+}
+
 func usage() error {
 	printUsage(os.Stderr)
 	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|policy|validate>")
@@ -272,5 +299,6 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  reflection append --task <task-id> --failure-mode <mode> --evidence <text> --lesson <text> --recommended-fix <text> --scope <scope>")
 	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
 	fmt.Fprintln(out, "  policy review --candidate <candidate-id> [--reviewer <role-or-name>] [--notes <text>]")
+	fmt.Fprintln(out, "  policy decide --snapshot <snapshot-id> --decision <promote|reject|no_op> --rationale <text> [--decider <role-or-name>]")
 	fmt.Fprintln(out, "  validate")
 }

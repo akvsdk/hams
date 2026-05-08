@@ -13,8 +13,10 @@ MVP 将 `codeagent-wrapper` 视为未来外部执行器底座，但当前仓库�
 | 输入 | 用途 |
 |---|---|
 | `TaskSpec` | 描述目标、约束、工作目录和执行角色。 |
-| schema role | 选择 actor、judge、meta-judge 或 architect 协议。 |
-| memory context | 从 wiki/schema 选出的相关页面引用。 |
+| `ContextPack` | Harness 生成的可审计 prompt/context 输入包。 |
+| schema role | 由 ContextPack 中的 schema source 选择 actor、judge、meta-judge 或 architect 协议。 |
+| memory context | 从 wiki/schema/manifest 选出的相关页面引用和内容。 |
+| stable skills | 仅当 ContextPack 显式列出 `.harness/skills/stable` 文件时才装载。 |
 | allowed paths | 限定可读写边界。 |
 
 ## 最小输出
@@ -33,4 +35,4 @@ MVP 将 `codeagent-wrapper` 视为未来外部执行器底座，但当前仓库�
 - actor 写权限受路径白名单限制。
 - architect 和策略候选只能在 worktree / sandbox 中写入。
 - 网络配置、系统依赖、大规模删除、发布、密钥访问和策略晋升必须人工审批。
-
+- wrapper 不应自行扫描 `.harness/skills/stable` 并自动启用 skill；skill loading 必须来自 Harness 生成的 ContextPack。

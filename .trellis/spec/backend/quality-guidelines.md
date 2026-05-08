@@ -52,6 +52,7 @@ harness reflection append --task <task-id> --failure-mode <mode> --evidence <tex
 harness policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]
 harness policy review --candidate <candidate-id> [--reviewer <role-or-name>] [--notes <text>]
 harness policy decide --snapshot <snapshot-id> --decision <promote|reject|no_op> --rationale <text> [--decider <role-or-name>]
+harness context build --task <task-id>
 harness validate
 ```
 
@@ -67,6 +68,7 @@ runtime.New(root string) *runtime.Runtime
 (*runtime.Runtime).AppendPolicyCandidate(runtime.AppendPolicyCandidateOptions) (runtime.PolicyCandidate, error)
 (*runtime.Runtime).AppendPolicyReviewSnapshot(runtime.AppendPolicyReviewSnapshotOptions) (runtime.PolicyReviewSnapshot, error)
 (*runtime.Runtime).AppendPolicyGateDecision(runtime.AppendPolicyGateDecisionOptions) (runtime.PolicyGateDecision, error)
+(*runtime.Runtime).BuildContextPack(runtime.BuildContextPackOptions) (runtime.ContextPack, error)
 (*runtime.Runtime).Validate() runtime.ValidationReport
 ```
 
@@ -84,6 +86,7 @@ runtime.New(root string) *runtime.Runtime
 - Policy review page: `.harness/archive/policies/reviews/<snapshot-id>.md`.
 - Policy decision manifest: `.harness/state/manifests/policy_decisions.jsonl`, append-only, one `PolicyGateDecision` JSON object per line.
 - Policy decision page: `.harness/archive/policies/decisions/<decision-id>.md`.
+- Context pack file: `.harness/state/context-packs/<task-id>.json`, one reviewable `ContextPack` JSON object per task.
 - `TaskSpec` required fields: `task_id`, `goal`, `constraints`, `workdir`, `backend_role`, `created_at`.
 - `AttemptRecord` required fields: `attempt_id`, `task_id`, `status`, `inputs`, `outputs`, `files_changed`, `tests`, `cost`, `latency`, `created_at`.
 - `JudgmentRecord` required fields: `judgment_id`, `task_id`, `attempt_id`, `object_id`, `rubric_id`, `score`, `rationale`, `confidence`, `judge_role`, `created_at`.
@@ -92,6 +95,8 @@ runtime.New(root string) *runtime.Runtime
 - `PolicyCandidate` required fields: `candidate_id`, `changed_artifact`, `expected_gain`, `sandbox_result`, `gate_status`, `evidence_refs`, `detail_path`, `created_at`.
 - `PolicyReviewSnapshot` required fields: `snapshot_id`, `candidate_id`, `changed_artifact`, `expected_gain`, `sandbox_result`, `gate_status`, `evidence_refs`, `reviewer`, `notes`, `snapshot_path`, `created_at`.
 - `PolicyGateDecision` required fields: `decision_id`, `snapshot_id`, `candidate_id`, `decision`, `rationale`, `decider`, `decision_path`, `created_at`.
+- `ContextPack` required fields: `context_pack_id`, `context_pack_path`, `consumer_hint`, `task`, `sources`, `prompt`, `created_at`.
+- `ContextSource` required fields: `kind`, `path`, `summary`, `content`.
 - Valid attempt statuses: `succeeded`, `failed`, `blocked`, `running`.
 - In the current MVP slice, `JudgmentRecord.object_id` must match `attempt_id`.
 - In the current MVP slice, `PolicyCandidate.changed_artifact` must use `<kind>:<repo-relative-path>` and `kind` must be one of `prompt`, `skill`, `workflow`, `routing`, `schema`.
@@ -99,6 +104,9 @@ runtime.New(root string) *runtime.Runtime
 - `EvidenceRef.kind` must be one of `attempt`, `judgment`, `reflection`, `lesson`, `doc`.
 - In the current MVP slice, `PolicyGateDecision.decision` must be one of `promote`, `reject`, `no_op`.
 - In the current MVP slice, `PolicyGateDecision` records the gate result only; it must not mutate candidate status, copy stable files, or execute rollback.
+- In the current MVP slice, `ContextPack.consumer_hint` targets Codex, Claude, and `codeagent-wrapper`, but `context build` must not run any backend.
+- In the current MVP slice, stable skills are inert unless `BuildContextPack` explicitly includes a `.harness/skills/stable` file as a `ContextSource` with `kind=skill`.
+- In the current MVP slice, context sources must stay under `.harness/wiki`, `.harness/schema`, `.harness/skills/stable`, or `.harness/state/manifests`.
 
 #### 4. Validation & Error Matrix
 
@@ -122,6 +130,10 @@ runtime.New(root string) *runtime.Runtime
 | Policy review snapshot page is missing | `validate` reports the expected `snapshot_path`. |
 | Policy gate decision references missing review snapshot or mismatched candidate | `validate` reports the snapshot reference or candidate mismatch. |
 | Policy gate decision uses invalid decision or is missing its page | `validate` reports the decision rule violation or expected `decision_path`. |
+| Context pack references missing task | `validate` reports the dangling task reference. |
+| Context pack source file is missing | `validate` reports the missing source path. |
+| Context pack source kind/path do not match allowed `.harness/` root | `validate` reports the exact source boundary violation. |
+| `harness context build` receives an unknown task | Command returns an actionable `unknown task` error and writes no backend attempt. |
 | Runtime code references `.trellis/scripts` | Reject the change; Trellis is not a runtime dependency. |
 
 #### 5. Good/Base/Bad Cases
@@ -130,8 +142,10 @@ runtime.New(root string) *runtime.Runtime
 - Good: `harness init`, append a policy candidate with evidence refs, then `harness validate` still passes.
 - Good: append a policy review snapshot for an existing candidate, then `harness validate` still passes.
 - Good: append a policy gate decision for an existing review snapshot, then `harness validate` still passes.
+- Good: create a task, add matching wiki/schema/stable skill files, run `harness context build --task <task-id>`, then `harness validate` still passes.
 - Base: `harness init` alone creates required directories and an empty task manifest.
 - Bad: manually create an attempt for a missing task; `harness validate` must fail with an unknown task reference.
+- Bad: manually create a context pack pointing at a missing wiki page; `harness validate` must fail with a context pack source error.
 
 #### 6. Tests Required
 
@@ -143,6 +157,9 @@ runtime.New(root string) *runtime.Runtime
 - Unit test `PolicyCandidate` JSON append plus Markdown detail page creation.
 - Unit test `PolicyReviewSnapshot` JSON append plus Markdown page creation.
 - Unit test `PolicyGateDecision` JSON append plus Markdown page creation.
+- Unit test `ContextPack` generation from a `TaskSpec`, including selected wiki/schema/skill sources.
+- Unit test `ContextPack` rejects unknown tasks.
+- Unit test validation failures for missing context pack source refs.
 - Unit test validation failures for invalid tasks and dangling attempts.
 - Unit test validation failures for dangling judgments and incomplete reflections.
 - Unit test validation failures for incomplete or invalid policy candidates.
@@ -151,6 +168,7 @@ runtime.New(root string) *runtime.Runtime
 - Unit test validation failures for missing or invalid policy gate decisions.
 - CLI smoke test covering init -> task create -> attempt append -> judge append -> reflection append -> policy append -> policy review -> validate.
 - CLI smoke test should include policy decide before validate when policy review is in scope.
+- CLI smoke test should include `context build` when context packs are in scope.
 - Tests must not mutate the real repository `.harness/` workspace.
 
 #### 7. Wrong vs Correct
@@ -169,6 +187,22 @@ report := runtime.New(".").Validate()
 if !report.OK {
     // Return actionable validation errors from the Harness runtime itself.
 }
+```
+
+##### Wrong
+
+```go
+// Treating every stable skill as active just because it exists on disk.
+skills, _ := filepath.Glob(".harness/skills/stable/*.md")
+```
+
+##### Correct
+
+```go
+pack, err := runtime.New(".").BuildContextPack(runtime.BuildContextPackOptions{TaskID: taskID})
+// Only pack.Sources entries with kind == "skill" are loaded for this attempt input.
+_ = pack
+_ = err
 ```
 
 ---

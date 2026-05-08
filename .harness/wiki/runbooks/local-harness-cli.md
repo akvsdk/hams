@@ -37,6 +37,27 @@ go run ./cmd/harness task create \
 .harness/state/manifests/tasks.jsonl
 ```
 
+## Build ContextPack
+
+```bash
+go run ./cmd/harness context build \
+  --task "<task-id>"
+```
+
+输出是生成的 context pack 路径：
+
+```text
+.harness/state/context-packs/<task-id>.json
+```
+
+该命令从 `TaskSpec` 出发，选择相关 `.harness/wiki`、`.harness/schema`、`.harness/skills/stable` 和 `.harness/state/manifests` 来源，写出给 Codex、Claude 或 `codeagent-wrapper` 消费的 prompt/context 输入包。
+
+重要边界：
+
+- 该命令不调用 Codex、Claude 或 `codeagent-wrapper`。
+- `.harness/skills/stable` 中的 skill 不会自动生效；只有被 context builder 写进 `sources` 且 `kind=skill` 的文件才被视为本次显式装载。
+- ContextPack 是可重建输入包；真实执行结果仍应通过 `attempt append` 记录。
+
 ## Append AttemptRecord
 
 ```bash
@@ -189,6 +210,7 @@ go run ./cmd/harness validate
 - `PolicyCandidate.evidence_refs` 是否存在，kind/path 是否合法，目标文件是否真实存在且落在预期区域。
 - `PolicyReviewSnapshot` manifest 是否完整，是否引用已有 candidate，快照字段是否仍匹配 candidate，且是否存在配套 Markdown snapshot 页。
 - `PolicyGateDecision` manifest 是否完整，decision 是否合法，是否引用已有 review snapshot，candidate 是否匹配 snapshot，且是否存在配套 Markdown decision 页。
+- `ContextPack` JSON 是否完整，是否引用已有 task，且 `sources` 中每个 repo-relative 来源文件是否真实存在并留在对应 `.harness/` 边界内。
 
 ## Boundary
 
@@ -196,4 +218,5 @@ go run ./cmd/harness validate
 - CLI 不依赖 `.trellis/scripts`，不读写 `.trellis/tasks` 或 `.trellis/workspace`。
 - CLI 当前只负责记录 judgment/reflection 工件，不负责真正执行 judge 或 Reflexion 推理。
 - CLI 当前只负责记录 policy candidate/review/decision 工件，不负责真正执行 promotion gate、rollback 或 leaderboard 计算。
-- `codeagent-wrapper`、自动 judge 执行、SQLite FTS/BM25 都是后续阶段，不属于第一版 CLI。
+- CLI 当前只负责生成 ContextPack，不负责真实调用 Codex、Claude 或 `codeagent-wrapper`。
+- 自动 judge 执行、SQLite FTS/BM25、vector index 都是后续阶段，不属于第一版 CLI。

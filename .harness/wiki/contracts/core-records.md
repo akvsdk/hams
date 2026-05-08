@@ -36,6 +36,37 @@ MVP 持久化位置：`.harness/state/manifests/tasks.jsonl`，一行一个 JSON
 
 MVP 持久化位置：`.harness/raw/runs/<task-id>/<attempt-id>.json`。Attempt 文件创建后视为不可变记录；同一任务可以追加多个 attempt 文件。
 
+## ContextPack
+
+后端执行前的 prompt/context 输入包。
+
+| 字段 | 含义 |
+|---|---|
+| `context_pack_id` | context pack 标识，当前由 task_id 派生。 |
+| `context_pack_path` | pack 自身的 repo-relative JSON 路径。 |
+| `consumer_hint` | 目标消费方提示，当前为 `codex|claude|codeagent-wrapper`。 |
+| `task` | 完整 `TaskSpec` 快照。 |
+| `sources` | 显式装载的 `.harness/` 来源列表。 |
+| `prompt` | 由 task 和 sources 渲染出的 backend-neutral prompt。 |
+| `created_at` | UTC 创建时间，使用 RFC3339 JSON 时间格式。 |
+
+`sources[]` 字段：
+
+| 字段 | 含义 |
+|---|---|
+| `kind` | 来源类型：`wiki`、`schema`、`skill`、`manifest`。 |
+| `path` | repo-relative 来源路径。 |
+| `summary` | 人类可读摘要，通常来自 Markdown 标题或首行。 |
+| `content` | 被显式装载进 pack 的文件内容。 |
+
+MVP 持久化位置：`.harness/state/context-packs/<task-id>.json`。ContextPack 是可重建输入包，不是真实 backend 执行记录；真实执行结果仍应进入 `AttemptRecord`。
+
+Skill loading 边界：
+
+- `.harness/skills/stable` 中的 skill 不会自动生效。
+- 只有当 context builder 明确选择某个 stable skill，并把它写入 `sources` 且 `kind=skill` 时，该 skill 才能影响后续 backend prompt。
+- `ContextPack` 不执行 Codex、Claude 或 `codeagent-wrapper`，只生成可审计输入。
+
 ## JudgmentRecord
 
 judge 输出和 meta-judge 输入。

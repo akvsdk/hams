@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 9
-- **Last Active**: 2026-05-07
+- **Total Sessions**: 10
+- **Last Active**: 2026-05-08
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~336 | Active |
+| `journal-1.md` | ~371 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 10 | 2026-05-08 | Harness context pack and skill loading | `b1d5beb`, `6389a67`, `1813e67` | `main` |
 | 9 | 2026-05-07 | Document target Harness memory system | `b41ef83` | `main` |
 | 8 | 2026-05-07 | Document target Harness workflow | `e581893` | `main` |
 | 7 | 2026-05-07 | Policy gate decision runtime slice | `035889d`, `1fcb4d7`, `176f8f2` | `main` |

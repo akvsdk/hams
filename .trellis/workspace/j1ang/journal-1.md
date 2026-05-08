@@ -334,3 +334,38 @@ Added the target Harness memory system diagram and source-of-truth boundaries to
 ### Next Steps
 
 - None - task complete
+
+
+## Session 10: Harness context pack and skill loading
+
+**Date**: 2026-05-08
+**Task**: Harness context pack and skill loading
+**Branch**: `main`
+
+### Summary
+
+Implemented Harness context pack generation from TaskSpec, explicit stable skill loading, CLI support, validation, tests, and runtime docs.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b1d5beb` | (see git log) |
+| `6389a67` | (see git log) |
+| `1813e67` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

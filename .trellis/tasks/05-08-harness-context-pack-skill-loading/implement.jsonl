@@ -1,0 +1,7 @@
+{"file":"AGENTS.md","reason":"Project-level Harness runtime constraints, Trellis boundary, Go style, and target workflow."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Defines TaskSpec and record provenance contracts the context builder starts from."}
+{"file":".harness/wiki/contracts/codeagent-wrapper-adapter.md","reason":"Defines backend adapter expectations for context packs consumed by codeagent-wrapper."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Defines local-first file source-of-truth and derived index boundaries."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"Documents CLI behavior and user-facing Harness command conventions."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Backend quality, testing, and validation expectations for Go runtime changes."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Backend package ownership and file placement guidance for new runtime code."}

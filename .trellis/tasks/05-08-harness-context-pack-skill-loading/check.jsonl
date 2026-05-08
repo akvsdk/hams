@@ -1,0 +1,7 @@
+{"file":"AGENTS.md","reason":"Project-level constraints to verify Harness runtime remains independent from Trellis internals."}
+{"file":".harness/wiki/contracts/core-records.md","reason":"Verify context pack behavior preserves TaskSpec and provenance contract boundaries."}
+{"file":".harness/wiki/contracts/codeagent-wrapper-adapter.md","reason":"Verify generated packs are suitable for later backend adapter consumption."}
+{"file":".harness/wiki/decisions/local-first-memory.md","reason":"Verify local-first source-of-truth and no derived index dependency."}
+{"file":".harness/wiki/runbooks/local-harness-cli.md","reason":"Verify CLI UX remains consistent with documented runbook expectations."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Quality gate for tests, validation, and maintainable Go runtime code."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Quality gate for package placement and runtime directory boundaries."}

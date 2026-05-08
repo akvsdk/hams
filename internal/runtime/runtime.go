@@ -32,6 +32,7 @@ const (
 	PolicyDecisionsManifestPath = ".harness/state/manifests/policy_decisions.jsonl"
 
 	attemptsRoot        = ".harness/raw/runs"
+	contextPacksRoot    = ".harness/state/context-packs"
 	judgmentsDirName    = "judgments"
 	lessonsRoot         = ".harness/wiki/lessons"
 	policiesRoot        = ".harness/archive/policies"
@@ -79,6 +80,7 @@ var RequiredDirectories = []string{
 	".harness/wiki/rubrics",
 	".harness/wiki/runbooks",
 	".harness/state",
+	".harness/state/context-packs",
 	".harness/state/manifests",
 	".harness/state/queue",
 	".harness/state/sessions",
@@ -187,6 +189,11 @@ type AppendPolicyGateDecisionOptions struct {
 	Decider    string
 }
 
+// BuildContextPackOptions contains the input for generating backend prompt context.
+type BuildContextPackOptions struct {
+	TaskID string
+}
+
 // TaskSpec is the machine-readable task input contract persisted in tasks.jsonl.
 type TaskSpec struct {
 	TaskID      string    `json:"task_id"`
@@ -291,6 +298,26 @@ type PolicyGateDecision struct {
 	Decider      string    `json:"decider"`
 	DecisionPath string    `json:"decision_path"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+// ContextPack is the explicit prompt/context bundle handed to future backends.
+// Stable skills are inert unless they appear in Sources with kind "skill".
+type ContextPack struct {
+	ContextPackID   string          `json:"context_pack_id"`
+	ContextPackPath string          `json:"context_pack_path"`
+	ConsumerHint    string          `json:"consumer_hint"`
+	Task            TaskSpec        `json:"task"`
+	Sources         []ContextSource `json:"sources"`
+	Prompt          string          `json:"prompt"`
+	CreatedAt       time.Time       `json:"created_at"`
+}
+
+// ContextSource records one local file loaded into a context pack.
+type ContextSource struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Summary string `json:"summary"`
+	Content string `json:"content"`
 }
 
 // RecordRef names an input material used by an attempt.
@@ -734,6 +761,50 @@ func (r *Runtime) AppendPolicyGateDecision(opts AppendPolicyGateDecisionOptions)
 	return decision, nil
 }
 
+// BuildContextPack creates a deterministic local prompt bundle for an existing task.
+func (r *Runtime) BuildContextPack(opts BuildContextPackOptions) (ContextPack, error) {
+	if err := r.InitWorkspace(); err != nil {
+		return ContextPack{}, err
+	}
+
+	taskID := strings.TrimSpace(opts.TaskID)
+	if taskID == "" {
+		return ContextPack{}, errors.New("task is required")
+	}
+	task, err := r.findTask(taskID)
+	if err != nil {
+		return ContextPack{}, err
+	}
+
+	terms := contextTerms(task)
+	sources, err := r.selectContextSources(terms, task.BackendRole)
+	if err != nil {
+		return ContextPack{}, err
+	}
+
+	createdAt := r.Now().UTC()
+	pack := ContextPack{
+		ContextPackID:   "context-pack-" + task.TaskID,
+		ContextPackPath: filepath.ToSlash(filepath.Join(contextPacksRoot, task.TaskID+".json")),
+		ConsumerHint:    "codex|claude|codeagent-wrapper",
+		Task:            task,
+		Sources:         sources,
+		CreatedAt:       createdAt,
+	}
+	pack.Prompt = renderContextPackPrompt(pack)
+	if err := validateContextPack(pack); err != nil {
+		return ContextPack{}, err
+	}
+
+	if err := os.MkdirAll(r.path(contextPacksRoot), 0o755); err != nil {
+		return ContextPack{}, fmt.Errorf("create context pack directory: %w", err)
+	}
+	if err := writeJSONFile(r.path(pack.ContextPackPath), pack); err != nil {
+		return ContextPack{}, err
+	}
+	return pack, nil
+}
+
 // Validate checks workspace shape and record consistency. It returns every
 // issue it can find in one pass so the caller can fix files in batches.
 func (r *Runtime) Validate() ValidationReport {
@@ -772,6 +843,7 @@ func (r *Runtime) Validate() ValidationReport {
 	errs = append(errs, r.validatePolicyManifest()...)
 	errs = append(errs, r.validatePolicyReviewManifest()...)
 	errs = append(errs, r.validatePolicyDecisionManifest()...)
+	errs = append(errs, r.validateContextPackFiles(taskIDs)...)
 
 	return ValidationReport{
 		OK:     len(errs) == 0,
@@ -794,6 +866,19 @@ func (r *Runtime) taskExists(taskID string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (r *Runtime) findTask(taskID string) (TaskSpec, error) {
+	tasks, errs := r.readTasks()
+	if len(errs) > 0 {
+		return TaskSpec{}, errors.New(strings.Join(errs, "; "))
+	}
+	for _, task := range tasks {
+		if task.TaskID == taskID {
+			return task, nil
+		}
+	}
+	return TaskSpec{}, fmt.Errorf("unknown task %s", taskID)
 }
 
 func (r *Runtime) attemptExists(taskID, attemptID string) (bool, error) {
@@ -1285,6 +1370,64 @@ func (r *Runtime) validatePolicyDecisionManifest() []string {
 	return errs
 }
 
+func (r *Runtime) validateContextPackFiles(taskIDs map[string]bool) []string {
+	root := r.path(contextPacksRoot)
+	var errs []string
+	walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", path, walkErr))
+			return nil
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".json" {
+			return nil
+		}
+		rel, _ := filepath.Rel(r.Root, path)
+		rel = filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: cannot read: %v", rel, err))
+			return nil
+		}
+		if missing := missingJSONFields(data,
+			"context_pack_id",
+			"context_pack_path",
+			"consumer_hint",
+			"task",
+			"sources",
+			"prompt",
+			"created_at",
+		); len(missing) > 0 {
+			errs = append(errs, fmt.Sprintf("%s: missing required field(s): %s", rel, strings.Join(missing, ", ")))
+			return nil
+		}
+		var pack ContextPack
+		if err := readJSONBytes(data, &pack); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: invalid JSON: %v", rel, err))
+			return nil
+		}
+		if err := validateContextPack(pack); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", rel, err))
+		}
+		if pack.ContextPackPath != rel {
+			errs = append(errs, fmt.Sprintf("%s: context_pack_path %s does not match file path", rel, pack.ContextPackPath))
+		}
+		if !taskIDs[pack.Task.TaskID] {
+			errs = append(errs, fmt.Sprintf("%s: references unknown task %s", rel, pack.Task.TaskID))
+		}
+		for i, source := range pack.Sources {
+			if err := r.validateContextSourceTarget(source); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: sources[%d]: %v", rel, i, err))
+			}
+		}
+		return nil
+	})
+	if walkErr != nil {
+		errs = append(errs, fmt.Sprintf("%s: scan failed: %v", contextPacksRoot, walkErr))
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func (r *Runtime) readPolicyCandidates() ([]PolicyCandidate, []string) {
 	path := r.path(PoliciesManifestPath)
 	file, err := os.Open(path)
@@ -1593,6 +1736,69 @@ func validatePolicyGateDecision(decision PolicyGateDecision) error {
 	return nil
 }
 
+func validateContextPack(pack ContextPack) error {
+	var errs []string
+	if strings.TrimSpace(pack.ContextPackID) == "" {
+		errs = append(errs, "context_pack_id is required")
+	}
+	if strings.TrimSpace(pack.ContextPackPath) == "" {
+		errs = append(errs, "context_pack_path is required")
+	} else {
+		if err := validateRepoRelativePath(pack.ContextPackPath); err != nil {
+			errs = append(errs, fmt.Sprintf("context_pack_path %q: %v", pack.ContextPackPath, err))
+		}
+		if !strings.HasPrefix(pack.ContextPackPath, contextPacksRoot+"/") {
+			errs = append(errs, fmt.Sprintf("context_pack_path must stay under %s", contextPacksRoot))
+		}
+	}
+	if strings.TrimSpace(pack.ConsumerHint) == "" {
+		errs = append(errs, "consumer_hint is required")
+	}
+	if err := validateTask(pack.Task); err != nil {
+		errs = append(errs, fmt.Sprintf("task: %v", err))
+	}
+	if pack.Sources == nil {
+		errs = append(errs, "sources is required")
+	}
+	for i, source := range pack.Sources {
+		if err := validateContextSource(source); err != nil {
+			errs = append(errs, fmt.Sprintf("sources[%d]: %v", i, err))
+		}
+	}
+	if strings.TrimSpace(pack.Prompt) == "" {
+		errs = append(errs, "prompt is required")
+	}
+	if pack.CreatedAt.IsZero() {
+		errs = append(errs, "created_at is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func validateContextSource(source ContextSource) error {
+	var errs []string
+	switch source.Kind {
+	case "wiki", "schema", "skill", "manifest":
+	default:
+		errs = append(errs, "kind must be one of wiki, schema, skill, manifest")
+	}
+	if err := validateRepoRelativePath(source.Path); err != nil {
+		errs = append(errs, fmt.Sprintf("path %q: %v", source.Path, err))
+	}
+	if strings.TrimSpace(source.Summary) == "" {
+		errs = append(errs, "summary is required")
+	}
+	if strings.TrimSpace(source.Content) == "" {
+		errs = append(errs, "content is required")
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
 func policySnapshotMismatches(snapshot PolicyReviewSnapshot, candidate PolicyCandidate) []string {
 	var mismatches []string
 	if snapshot.ChangedArtifact != candidate.ChangedArtifact {
@@ -1681,6 +1887,22 @@ func appendJSONLine(path string, value any) error {
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(value); err != nil {
 		return fmt.Errorf("append JSON line: %w", err)
+	}
+	return nil
+}
+
+func writeJSONFile(path string, value any) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	defer file.Close()
+
+	encoder := json.NewEncoder(file)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(value); err != nil {
+		return fmt.Errorf("write JSON: %w", err)
 	}
 	return nil
 }
@@ -1863,6 +2085,31 @@ func (r *Runtime) validateEvidenceTarget(ref EvidenceRef) error {
 	return nil
 }
 
+func (r *Runtime) validateContextSourceTarget(source ContextSource) error {
+	if !fileExists(r.path(source.Path)) {
+		return fmt.Errorf("context pack source does not exist: %s", source.Path)
+	}
+	switch source.Kind {
+	case "wiki":
+		if !strings.HasPrefix(source.Path, ".harness/wiki/") {
+			return errors.New("wiki source must stay under .harness/wiki")
+		}
+	case "schema":
+		if !strings.HasPrefix(source.Path, ".harness/schema/") {
+			return errors.New("schema source must stay under .harness/schema")
+		}
+	case "skill":
+		if !strings.HasPrefix(source.Path, ".harness/skills/stable/") {
+			return errors.New("skill source must stay under .harness/skills/stable")
+		}
+	case "manifest":
+		if !strings.HasPrefix(source.Path, ".harness/state/manifests/") {
+			return errors.New("manifest source must stay under .harness/state/manifests")
+		}
+	}
+	return nil
+}
+
 func normalizeRepoRelativePath(path string) string {
 	path = filepath.ToSlash(strings.TrimSpace(path))
 	path = strings.TrimPrefix(path, "./")
@@ -1951,6 +2198,142 @@ func expectLessonEvidencePath(path string) error {
 		return errors.New("lesson evidence must point to a .md file")
 	}
 	return nil
+}
+
+func (r *Runtime) selectContextSources(terms map[string]bool, backendRole string) ([]ContextSource, error) {
+	var sources []ContextSource
+	groups := []struct {
+		root string
+		kind string
+	}{
+		{root: ".harness/wiki", kind: "wiki"},
+		{root: ".harness/schema", kind: "schema"},
+		{root: ".harness/skills/stable", kind: "skill"},
+		{root: ".harness/state/manifests", kind: "manifest"},
+	}
+
+	for _, group := range groups {
+		selected, err := r.selectSourcesFromRoot(group.root, group.kind, terms, backendRole)
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, selected...)
+	}
+	sort.Slice(sources, func(i, j int) bool {
+		if sources[i].Kind == sources[j].Kind {
+			return sources[i].Path < sources[j].Path
+		}
+		return sources[i].Kind < sources[j].Kind
+	})
+	return sources, nil
+}
+
+func (r *Runtime) selectSourcesFromRoot(root, kind string, terms map[string]bool, backendRole string) ([]ContextSource, error) {
+	var sources []ContextSource
+	walkErr := filepath.WalkDir(r.path(root), func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		ext := filepath.Ext(path)
+		if ext != ".md" && ext != ".jsonl" {
+			return nil
+		}
+		rel, err := filepath.Rel(r.Root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		content := string(data)
+		if !shouldIncludeContextSource(kind, rel, content, terms, backendRole) {
+			return nil
+		}
+		source := ContextSource{
+			Kind:    kind,
+			Path:    rel,
+			Summary: summarizeContextSource(rel, content),
+			Content: content,
+		}
+		if err := validateContextSource(source); err != nil {
+			return err
+		}
+		sources = append(sources, source)
+		return nil
+	})
+	if walkErr != nil {
+		return nil, fmt.Errorf("select context sources from %s: %w", root, walkErr)
+	}
+	return sources, nil
+}
+
+func shouldIncludeContextSource(kind, path, content string, terms map[string]bool, backendRole string) bool {
+	if filepath.Base(path) == "index.md" {
+		return false
+	}
+	lowerPath := strings.ToLower(path)
+	lowerContent := strings.ToLower(content)
+	switch kind {
+	case "schema":
+		role := strings.ToLower(strings.TrimSpace(backendRole))
+		if role != "" && strings.Contains(lowerPath, role) {
+			return true
+		}
+		return contextMatchCount(lowerPath, "", terms) > 0
+	case "manifest":
+		return filepath.Base(path) == "tasks.jsonl"
+	case "skill":
+		// Stable skills are intentionally conservative: a generic word in the
+		// body must not activate a skill. Path/name matches are the explicit load signal.
+		return contextMatchCount(lowerPath, "", terms) > 0
+	default:
+		return contextMatchCount(lowerPath, lowerContent, terms) > 0
+	}
+}
+
+func contextTerms(task TaskSpec) map[string]bool {
+	values := []string{task.Goal, task.BackendRole}
+	values = append(values, task.Constraints...)
+	stopwords := map[string]bool{
+		"a": true, "an": true, "and": true, "for": true, "from": true, "into": true,
+		"load": true, "loading": true, "of": true, "runs": true, "skill": true,
+		"skills": true, "stable": true, "the": true, "to": true, "with": true,
+	}
+	terms := map[string]bool{}
+	for _, value := range values {
+		for _, token := range strings.Fields(nonSlugChars.ReplaceAllString(strings.ToLower(value), " ")) {
+			if len(token) < 3 || stopwords[token] {
+				continue
+			}
+			terms[token] = true
+		}
+	}
+	return terms
+}
+
+func contextMatchCount(path, content string, terms map[string]bool) int {
+	count := 0
+	for term := range terms {
+		if strings.Contains(path, term) || strings.Contains(content, term) {
+			count++
+		}
+	}
+	return count
+}
+
+func summarizeContextSource(path, content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+		if line != "" {
+			return line
+		}
+	}
+	return filepath.Base(path)
 }
 
 func renderLessonMarkdown(reflection ReflectionNote) string {
@@ -2056,4 +2439,32 @@ func renderPolicyGateDecisionMarkdown(decision PolicyGateDecision, snapshot Poli
 - Gate Status At Review: %s
 - Review Snapshot Path: %s
 `, decision.DecisionID, decision.DecisionID, decision.SnapshotID, decision.CandidateID, decision.Decision, decision.Decider, decision.CreatedAt.Format(time.RFC3339), decision.Rationale, snapshot.ChangedArtifact, snapshot.GateStatus, snapshot.SnapshotPath)
+}
+
+func renderContextPackPrompt(pack ContextPack) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Harness Context Pack\n\n")
+	fmt.Fprintf(&b, "Task ID: %s\n", pack.Task.TaskID)
+	fmt.Fprintf(&b, "Goal: %s\n", pack.Task.Goal)
+	fmt.Fprintf(&b, "Workdir: %s\n", pack.Task.Workdir)
+	fmt.Fprintf(&b, "Backend Role: %s\n\n", pack.Task.BackendRole)
+	if len(pack.Task.Constraints) > 0 {
+		fmt.Fprintf(&b, "## Constraints\n\n")
+		for _, constraint := range pack.Task.Constraints {
+			fmt.Fprintf(&b, "- %s\n", constraint)
+		}
+		fmt.Fprintf(&b, "\n")
+	}
+	fmt.Fprintf(&b, "## Loaded Sources\n\n")
+	if len(pack.Sources) == 0 {
+		fmt.Fprintf(&b, "- No local memory, schema, manifest, or stable skill sources matched this task.\n")
+	} else {
+		for _, source := range pack.Sources {
+			fmt.Fprintf(&b, "- %s: %s — %s\n", source.Kind, source.Path, source.Summary)
+		}
+	}
+	fmt.Fprintf(&b, "\n## Runtime Boundary\n\n")
+	fmt.Fprintf(&b, "Use only the files explicitly listed in this context pack. Stable skills are inert unless listed as skill sources here.\n")
+	fmt.Fprintf(&b, "This pack is input material only; it does not run Codex, Claude, or codeagent-wrapper.\n")
+	return b.String()
 }

@@ -80,6 +80,62 @@ func TestRunCLICreatesTaskAttemptAndValidatesWorkspace(t *testing.T) {
 	}
 }
 
+func TestRunCLIContextBuildWritesContextPack(t *testing.T) {
+	root := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore working directory: %v", err)
+		}
+	})
+
+	if err := run([]string{"init"}); err != nil {
+		t.Fatalf("run init: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".harness/wiki/runbooks/retry.md"), []byte("# Retry\n\nRetry context.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".harness/schema/actor.md"), []byte("# Actor\n\nActor context.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".harness/skills/stable/retry.md"), []byte("# Retry Skill\n\nExplicit stable skill.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"task", "create", "--goal", "Retry actor work", "--workdir", root, "--backend-role", "actor"}); err != nil {
+		t.Fatalf("run task create: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".harness/state/manifests/tasks.jsonl"))
+	if err != nil {
+		t.Fatalf("read tasks manifest: %v", err)
+	}
+	taskID := extractTaskID(t, string(data))
+
+	if err := run([]string{"context", "build", "--task", taskID}); err != nil {
+		t.Fatalf("run context build: %v", err)
+	}
+
+	packPath := filepath.Join(root, ".harness/state/context-packs", taskID+".json")
+	pack, err := os.ReadFile(packPath)
+	if err != nil {
+		t.Fatalf("context pack missing: %v", err)
+	}
+	content := string(pack)
+	for _, want := range []string{`"consumer_hint": "codex|claude|codeagent-wrapper"`, ".harness/skills/stable/retry.md", "Stable skills are inert"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("context pack missing %q:\n%s", want, content)
+		}
+	}
+	if err := run([]string{"validate"}); err != nil {
+		t.Fatalf("run validate: %v", err)
+	}
+}
+
 func TestRunHelp(t *testing.T) {
 	if err := run([]string{"--help"}); err != nil {
 		t.Fatalf("run --help: %v", err)

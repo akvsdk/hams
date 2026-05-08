@@ -413,6 +413,110 @@ func TestAppendPolicyGateDecisionWritesJSONAndMarkdown(t *testing.T) {
 	}
 }
 
+func TestBuildContextPackWritesSelectedMemorySchemaAndSkills(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	task, err := rt.CreateTask(CreateTaskOptions{
+		Goal:        "Improve retry skill loading for actor runs",
+		Workdir:     "/tmp/project",
+		Constraints: []string{"load stable skills explicitly"},
+		BackendRole: "actor",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, root, ".harness/wiki/runbooks/retry-runbook.md", "# Retry Runbook\n\nUse retry lessons carefully.\n")
+	writeWorkspaceFile(t, root, ".harness/schema/actor.md", "# Actor\n\nActor protocol.\n")
+	writeWorkspaceFile(t, root, ".harness/skills/stable/retry-skill.md", "# Retry Skill\n\nStable skill for retry loading.\n")
+	writeWorkspaceFile(t, root, ".harness/skills/stable/unrelated.md", "# Database Skill\n\nNot relevant.\n")
+
+	pack, err := rt.BuildContextPack(BuildContextPackOptions{TaskID: task.TaskID})
+	if err != nil {
+		t.Fatalf("BuildContextPack() error = %v", err)
+	}
+
+	if pack.Task.TaskID != task.TaskID || pack.ContextPackPath == "" {
+		t.Fatalf("unexpected pack metadata: %#v", pack)
+	}
+	if !containsSourcePath(pack.Sources, ".harness/wiki/runbooks/retry-runbook.md") {
+		t.Fatalf("pack sources missing retry runbook: %#v", pack.Sources)
+	}
+	if !containsSourcePath(pack.Sources, ".harness/schema/actor.md") {
+		t.Fatalf("pack sources missing actor schema: %#v", pack.Sources)
+	}
+	if !containsSourcePath(pack.Sources, ".harness/skills/stable/retry-skill.md") {
+		t.Fatalf("pack sources missing selected stable skill: %#v", pack.Sources)
+	}
+	if containsSourcePath(pack.Sources, ".harness/skills/stable/unrelated.md") {
+		t.Fatalf("pack loaded unrelated stable skill: %#v", pack.Sources)
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pack.ContextPackPath)))
+	if err != nil {
+		t.Fatalf("context pack file missing: %v", err)
+	}
+	if !strings.Contains(string(data), `"consumer_hint": "codex|claude|codeagent-wrapper"`) {
+		t.Fatalf("context pack missing backend-neutral consumer hint:\n%s", string(data))
+	}
+	report := rt.Validate()
+	if !report.OK {
+		t.Fatalf("Validate() errors = %v", report.Errors)
+	}
+}
+
+func TestBuildContextPackRejectsUnknownTask(t *testing.T) {
+	rt, _ := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := rt.BuildContextPack(BuildContextPackOptions{TaskID: "task-missing"})
+	if err == nil {
+		t.Fatal("BuildContextPack() expected an error")
+	}
+	if !strings.Contains(err.Error(), "unknown task") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestValidateRejectsContextPackWithMissingSource(t *testing.T) {
+	rt, root := fixedRuntime(t)
+	if err := rt.InitWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	task, err := rt.CreateTask(CreateTaskOptions{Goal: "Validate context pack refs", Workdir: "/tmp/project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packDir := filepath.Join(root, ".harness/state/context-packs")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packJSON := `{
+		"context_pack_id":"context-pack-1",
+		"context_pack_path":".harness/state/context-packs/` + task.TaskID + `.json",
+		"consumer_hint":"codex|claude|codeagent-wrapper",
+		"task":{"task_id":"` + task.TaskID + `","goal":"Validate context pack refs","constraints":[],"workdir":"/tmp/project","backend_role":"","created_at":"2026-05-07T10:11:12Z"},
+		"sources":[{"kind":"wiki","path":".harness/wiki/missing.md","summary":"missing","content":"stale"}],
+		"prompt":"demo",
+		"created_at":"2026-05-07T10:11:12Z"
+	}`
+	if err := os.WriteFile(filepath.Join(packDir, task.TaskID+".json"), []byte(packJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := rt.Validate()
+	if report.OK {
+		t.Fatal("Validate() OK = true, want false")
+	}
+	joined := strings.Join(report.Errors, "\n")
+	if !strings.Contains(joined, "context pack source does not exist") {
+		t.Fatalf("validation errors missing context pack source failure:\n%s", joined)
+	}
+}
+
 func TestValidateRejectsInvalidTaskAndDanglingAttempt(t *testing.T) {
 	rt, root := fixedRuntime(t)
 	if err := rt.InitWorkspace(); err != nil {
@@ -760,6 +864,27 @@ func readAttempts(t *testing.T, root, taskID string) []AttemptRecord {
 		out = append(out, attempt)
 	}
 	return out
+}
+
+func writeWorkspaceFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func containsSourcePath(sources []ContextSource, path string) bool {
+	for _, source := range sources {
+		if source.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 func createPolicyCandidateWithEvidence(t *testing.T, rt *Runtime) PolicyCandidate {

@@ -52,6 +52,8 @@ func run(args []string) error {
 		return runReflection(rt, args[1:])
 	case "policy":
 		return runPolicy(rt, args[1:])
+	case "context":
+		return runContext(rt, args[1:])
 	case "validate":
 		report := rt.Validate()
 		if report.OK {
@@ -189,6 +191,28 @@ func runReflection(rt *runtime.Runtime, args []string) error {
 	return nil
 }
 
+func runContext(rt *runtime.Runtime, args []string) error {
+	if len(args) == 0 || args[0] != "build" {
+		return fmt.Errorf("usage: harness context build --task <task-id>")
+	}
+
+	// context build 只生成可审计输入包，不调用任何后端。
+	// 这样 skill loading 的边界保持显式：只有写入 pack 的 stable skill 才会影响后续执行。
+	flags := flag.NewFlagSet("context build", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	taskID := flags.String("task", "", "task id")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+
+	pack, err := rt.BuildContextPack(runtime.BuildContextPackOptions{TaskID: *taskID})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, pack.ContextPackPath)
+	return nil
+}
+
 func runPolicy(rt *runtime.Runtime, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: harness policy <append|review|decide>")
@@ -285,11 +309,11 @@ func runPolicyDecide(rt *runtime.Runtime, args []string) error {
 
 func usage() error {
 	printUsage(os.Stderr)
-	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|policy|validate>")
+	return fmt.Errorf("usage: harness <init|task|attempt|judge|reflection|policy|context|validate>")
 }
 
 func printUsage(out *os.File) {
-	fmt.Fprintln(out, "usage: harness <init|task|attempt|judge|reflection|policy|validate>")
+	fmt.Fprintln(out, "usage: harness <init|task|attempt|judge|reflection|policy|context|validate>")
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "commands:")
 	fmt.Fprintln(out, "  init")
@@ -300,5 +324,6 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  policy append --artifact <prompt|skill|workflow|routing|schema> --path <path> --expected-gain <text> --sandbox-result <text> --evidence-ref <attempt|judgment|reflection|lesson|doc>:<path> [--evidence-ref ...] [--status <candidate|rejected|promoted|rolled_back>]")
 	fmt.Fprintln(out, "  policy review --candidate <candidate-id> [--reviewer <role-or-name>] [--notes <text>]")
 	fmt.Fprintln(out, "  policy decide --snapshot <snapshot-id> --decision <promote|reject|no_op> --rationale <text> [--decider <role-or-name>]")
+	fmt.Fprintln(out, "  context build --task <task-id>")
 	fmt.Fprintln(out, "  validate")
 }
